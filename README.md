@@ -70,42 +70,7 @@
 - **Playwright / Requests**：用于与 Chrome 浏览器交互和执行网络爬取。
 - **JSON**：用于数据存储。
 
-## 从源码运行
 
-```powershell
-python -m venv .venv
-.venv\Scripts\pip install -r requirements.txt
-.venv\Scripts\python gui_search.py
-```
+## 如何安装程序
 
-核心逻辑测试使用 Python 标准库 `unittest`：
-
-```powershell
-.venv\Scripts\python -m unittest discover -s tests -v
-```
-
-## 构建安装程序
-
-发布版采用“目录模式程序 + 单文件安装器”。安装后的程序不需要在每次启动时把依赖解压到临时目录，启动速度会明显优于 PyInstaller 的单文件程序。
-
-1. 安装构建依赖：
-
-```powershell
-.venv\Scripts\pip install -r requirements-build.txt
-```
-
-2. 安装 [Inno Setup 6](https://jrsoftware.org/isdl.php)。
-
-3. 在项目目录运行：
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\build_release.ps1
-```
-
-最终用于分发的文件位于：
-
-```text
-dist\installer\EVE藏宝阁检索工具_V3.0_安装程序.exe
-```
-
-如只想调试目录版，可添加 `-SkipInstaller`。目录版入口为 `dist\EVEM_CBG_SearchPlus\EVEM_CBG_SearchPlus.exe`。
+下载并安装 [EVE藏宝阁检索工具V3.0.0](https://github.com/SakikoTogawa0214/EVEM_CBG_SearchPlus/releases/download/v3.0.0/EVE._V3.0_.exe)即可。
