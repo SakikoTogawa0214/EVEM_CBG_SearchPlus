@@ -1,771 +1,1519 @@
+import html
 import json
-import re
-import tkinter as tk
-from tkinter import ttk, messagebox, simpledialog, filedialog
-import webbrowser
-import subprocess
-import threading
-import requests
 import os
+import subprocess
 import sys
+import threading
 import time
+import webbrowser
 
-# 导入爬虫逻辑模块
+import requests
+from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtGui import QColor, QFont
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QDockWidget,
+    QFrame,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMainWindow,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QSpinBox,
+    QSplitter,
+    QStatusBar,
+    QTabWidget,
+    QTableWidget,
+    QTableWidgetItem,
+    QTextEdit,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
 import scan
+from search_logic import (
+    NumericFilters,
+    filter_records,
+    implant_matches_rule,
+    implants_match_rules,
+    match_wildcard,
+    matching_nanocores,
+    nanocore_candidates,
+    parse_version,
+    safe_int,
+    version_gt,
+)
 
-# --- 配置区：兼容 EXE 打包路径 ---
-if getattr(sys, 'frozen', False):
-    # 打包后的运行环境
+
+if getattr(sys, "frozen", False):
     BASE_DIR = os.path.dirname(sys.executable)
 else:
-    # 普通 Python 运行环境
     BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 DB_FILE = os.path.join(BASE_DIR, "eve_full_data.json")
-
-# --- 版本更新检查配置 ---
-CURRENT_VERSION = "2.2.1"
+CURRENT_VERSION = "3.0.0"
 GITHUB_REPO = "SakikoTogawa0214/EVEM_CBG_SearchPlus"
-GITHUB_PAGE = "https://github.com/SakikoTogawa0214/EVEM_CBG_SearchPlus"
+GITHUB_PAGE = f"https://github.com/{GITHUB_REPO}"
 
 
-# ================= 工具函数与重定向类 =================
+APP_STYLE = """
+* {
+    font-family: "Microsoft YaHei UI", "Segoe UI";
+    font-size: 13px;
+    color: #1B2832;
+}
+QMainWindow, QWidget#appRoot {
+    background: #EEF1F4;
+}
+QFrame#topBar {
+    background: #14212B;
+    border: none;
+}
+QLabel#appTitle {
+    color: #F7FAFB;
+    font-size: 22px;
+    font-weight: 700;
+}
+QLabel#appSubtitle {
+    color: #9EB0BA;
+    font-size: 12px;
+}
+QLabel[chip="true"] {
+    background: #22333E;
+    color: #DCE6EA;
+    border: 1px solid #334A57;
+    border-radius: 6px;
+    padding: 7px 11px;
+}
+QFrame[card="true"] {
+    background: #FFFFFF;
+    border: 1px solid #D7DEE4;
+    border-radius: 12px;
+}
+QFrame[ruleRow="true"] {
+    background: #F5F7F9;
+    border: 1px solid #E0E6EB;
+    border-radius: 8px;
+}
+QFrame[metric="true"] {
+    background: #F5F8F8;
+    border: 1px solid #DCE5E5;
+    border-radius: 8px;
+}
+QFrame[detailSection="true"] {
+    background: #FFFFFF;
+    border: 1px solid #E0E5E9;
+    border-radius: 9px;
+}
+QLabel#sectionTitle {
+    color: #182630;
+    font-size: 15px;
+    font-weight: 700;
+}
+QLabel#panelTitle {
+    color: #14222C;
+    font-size: 17px;
+    font-weight: 700;
+}
+QLabel#detailName {
+    color: #14222C;
+    font-size: 21px;
+    font-weight: 700;
+}
+QLabel#metricValue {
+    color: #17313A;
+    font-size: 16px;
+    font-weight: 700;
+}
+QLabel[muted="true"] {
+    color: #687984;
+    font-size: 12px;
+}
+QLabel[value="true"] {
+    color: #1B2A34;
+    font-weight: 600;
+}
+QLabel[badge="true"] {
+    background: #E4F0EE;
+    color: #0D615A;
+    border: 1px solid #BBD8D4;
+    border-radius: 9px;
+    padding: 3px 8px;
+    font-size: 12px;
+    font-weight: 700;
+}
+QPushButton {
+    min-height: 36px;
+    padding: 0 15px;
+    color: #FFFFFF;
+    background: #263A47;
+    border: 1px solid #263A47;
+    border-radius: 7px;
+    font-weight: 650;
+}
+QPushButton:hover {
+    background: #1B2C36;
+    border-color: #1B2C36;
+}
+QPushButton:pressed {
+    background: #101D24;
+}
+QPushButton:disabled {
+    color: #8A989F;
+    background: #DDE3E6;
+    border-color: #D1D9DD;
+}
+QPushButton[role="primary"] {
+    background: #08766E;
+    border: 1px solid #08766E;
+    color: #FFFFFF;
+}
+QPushButton[role="primary"]:hover {
+    background: #075F59;
+    border-color: #075F59;
+}
+QPushButton[role="outline"] {
+    background: #FFFFFF;
+    border: 1px solid #98A7B1;
+    color: #23333E;
+}
+QPushButton[role="outline"]:hover {
+    background: #EDF2F4;
+    border-color: #617683;
+}
+QPushButton[role="filter"] {
+    min-width: 62px;
+    background: #DDEDEB;
+    border: 1px solid #76AAA5;
+    color: #0B5D57;
+}
+QPushButton[role="filter"]:hover {
+    background: #C9E2DF;
+    border-color: #4C8E88;
+}
+QPushButton[role="danger"] {
+    background: #F7E8E8;
+    border: 1px solid #D6A2A2;
+    color: #8B3838;
+}
+QPushButton[role="danger"]:hover {
+    background: #EFD6D6;
+    border-color: #BE7777;
+}
+QPushButton[role="header"] {
+    background: #22333E;
+    border: 1px solid #48606D;
+    color: #E8EFF2;
+}
+QPushButton[role="header"]:hover {
+    background: #314752;
+    border-color: #66808D;
+}
+QLineEdit, QSpinBox, QComboBox {
+    min-height: 36px;
+    padding: 0 10px;
+    color: #1D2B34;
+    background: #FFFFFF;
+    border: 1px solid #B8C3CA;
+    border-radius: 7px;
+    selection-background-color: #B9DCD8;
+}
+QLineEdit:hover, QSpinBox:hover, QComboBox:hover {
+    border-color: #7D909C;
+}
+QLineEdit:focus, QSpinBox:focus, QComboBox:focus {
+    border: 2px solid #158078;
+}
+QTableWidget, QTreeWidget, QListWidget {
+    background: #FFFFFF;
+    alternate-background-color: #F7F9FA;
+    border: none;
+    gridline-color: #E4E9EC;
+    selection-background-color: #D6EAE7;
+    selection-color: #15262F;
+    outline: none;
+}
+QTableWidget::item, QTreeWidget::item, QListWidget::item {
+    padding: 7px 8px;
+    border-bottom: 1px solid #EDF0F2;
+}
+QTableWidget::item:selected, QTreeWidget::item:selected, QListWidget::item:selected {
+    background: #D6EAE7;
+    color: #15262F;
+}
+QHeaderView::section {
+    background: #F0F3F5;
+    color: #52636D;
+    border: none;
+    border-bottom: 1px solid #D6DEE3;
+    padding: 10px 8px;
+    font-weight: 700;
+}
+QTabWidget::pane {
+    background: #FFFFFF;
+    border: 1px solid #DDE3E7;
+    border-radius: 8px;
+    top: -1px;
+}
+QTabBar::tab {
+    color: #62737D;
+    background: #E9EDF0;
+    border: 1px solid #D7DEE3;
+    padding: 9px 16px;
+    margin-right: 3px;
+    border-top-left-radius: 7px;
+    border-top-right-radius: 7px;
+    font-weight: 650;
+}
+QTabBar::tab:selected {
+    color: #0B625C;
+    background: #FFFFFF;
+    border-bottom-color: #FFFFFF;
+}
+QTabBar::tab:hover:!selected {
+    background: #DDE5E8;
+}
+QGroupBox {
+    background: #FFFFFF;
+    border: 1px solid #DDE3E7;
+    border-radius: 8px;
+    margin-top: 12px;
+    padding-top: 12px;
+    font-weight: 700;
+}
+QGroupBox::title {
+    subcontrol-origin: margin;
+    left: 11px;
+    padding: 0 5px;
+}
+QScrollArea {
+    border: none;
+    background: transparent;
+}
+QScrollArea > QWidget > QWidget {
+    background: #FFFFFF;
+}
+QSplitter::handle {
+    background: #EEF1F4;
+    width: 8px;
+}
+QDockWidget {
+    color: #E7EEF1;
+    background: #1B272E;
+}
+QDockWidget::title {
+    background: #1B272E;
+    color: #E7EEF1;
+    padding: 8px 12px;
+    text-align: left;
+}
+QTextEdit#logView, QPlainTextEdit#logView {
+    background: #172229;
+    color: #D9E4E8;
+    border: none;
+    padding: 10px;
+    font-family: Consolas;
+    font-size: 12px;
+}
+QStatusBar {
+    background: #E3E8EB;
+    color: #52636D;
+    border-top: 1px solid #D0D8DD;
+}
+QDialog {
+    background: #F1F4F6;
+}
+QScrollBar:vertical {
+    background: transparent;
+    width: 11px;
+    margin: 2px;
+}
+QScrollBar::handle:vertical {
+    background: #B9C4CA;
+    border-radius: 4px;
+    min-height: 30px;
+}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+    height: 0;
+}
+"""
 
-def center_window(child, parent, width, height):
-    """将窗口居中显示在父窗口中心"""
-    parent.update_idletasks()
-    px, py = parent.winfo_rootx(), parent.winfo_rooty()
-    pw, ph = parent.winfo_width(), parent.winfo_height()
-    x = px + (pw // 2) - (width // 2)
-    y = py + (ph // 2) - (height // 2)
-    if y < 0: y = 0
-    child.geometry(f"{width}x{height}+{x}+{y}")
+
+def button(text, role=None, parent=None):
+    widget = QPushButton(text, parent)
+    if role:
+        widget.setProperty("role", role)
+    widget.setCursor(Qt.CursorShape.PointingHandCursor)
+    return widget
 
 
-class RedirectText:
-    """将 print 输出实时重定向到 GUI 日志组件"""
-
-    def __init__(self, text_widget):
-        self.text_widget = text_widget
-
-    def write(self, string):
-        self.text_widget.after(0, self._insert_text, string)
-
-    def _insert_text(self, string):
-        self.text_widget.config(state=tk.NORMAL)
-        tag = "info"
-        if "✅" in string or "成功" in string: tag = "success"
-        if "❌" in string or "错误" in string: tag = "error"
-        if "⚠️" in string: tag = "warning"
-        self.text_widget.insert(tk.END, string, tag)
-        self.text_widget.see(tk.END)
-        self.text_widget.config(state=tk.DISABLED)
-
-    def flush(self):
-        pass
+def clear_layout(layout):
+    while layout.count():
+        item = layout.takeAt(0)
+        if item.widget():
+            item.widget().deleteLater()
+        elif item.layout():
+            clear_layout(item.layout())
 
 
-# ================= 自定义弹窗组件 =================
+def compact_text(value, limit=34):
+    value = str(value)
+    return value if len(value) <= limit else value[: limit - 1] + "…"
 
-class SimpleListEditDialog(tk.Toplevel):
-    def __init__(self, parent, title, initial_list):
+
+def display_value(value):
+    if value in (None, ""):
+        return "—"
+    if isinstance(value, bool):
+        return "是" if value else "否"
+    return str(value)
+
+
+def format_number(value):
+    try:
+        return f"{safe_int(value):,}"
+    except (TypeError, ValueError):
+        return display_value(value)
+
+
+class NumericItem(QTableWidgetItem):
+    def __init__(self, text, value):
+        super().__init__(text)
+        self.setData(Qt.ItemDataRole.UserRole, float(value))
+
+    def __lt__(self, other):
+        left = self.data(Qt.ItemDataRole.UserRole)
+        right = other.data(Qt.ItemDataRole.UserRole)
+        if left is not None and right is not None:
+            return left < right
+        return super().__lt__(other)
+
+
+class KeywordDialog(QDialog):
+    def __init__(self, parent, title, values, nanocore=False):
         super().__init__(parent)
-        self.title(title)
-        center_window(self, parent, 380, 420)
-        self.result = None
-        self.items = list(initial_list)
-        self.transient(parent)
+        self.setWindowTitle(title)
+        self.resize(560, 500 if nanocore else 440)
 
-        tk.Label(self, text="请添加关键字 (同时满足 AND)黄色：", anchor=tk.W, fg="#555").pack(fill=tk.X, padx=10,
-                                                                                         pady=(10, 0))
-        list_frame = tk.Frame(self)
-        list_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(10, 5), pady=10)
-        self.listbox = tk.Listbox(list_frame, font=("Microsoft YaHei", 10))
-        self.listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        for item in self.items: self.listbox.insert(tk.END, item)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(22, 22, 22, 22)
+        layout.setSpacing(12)
 
-        btn_frame = tk.Frame(self)
-        btn_frame.pack(side=tk.RIGHT, fill=tk.Y, padx=(5, 10), pady=10)
-        ttk.Button(btn_frame, text="新建", command=self.add_item).pack(fill=tk.X, pady=2)
-        ttk.Button(btn_frame, text="删除", command=lambda: self.listbox.delete(tk.ANCHOR)).pack(fill=tk.X, pady=2)
-        ttk.Separator(btn_frame, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=10)
-        ttk.Button(btn_frame, text="确定", command=self.on_ok).pack(fill=tk.X, pady=2)
-        self.grab_set()
-        self.wait_window(self)
+        heading = QLabel(title)
+        heading.setObjectName("panelTitle")
+        layout.addWidget(heading)
+        help_text = (
+            "每条规则都需要满足。通配符只在单个真实核心名称内匹配，"
+            "例如“元帅级*”或“*碎星*”。"
+            if nanocore
+            else "每个关键词都需要同时出现在对应的数据范围中。"
+        )
+        help_label = QLabel(help_text)
+        help_label.setProperty("muted", True)
+        help_label.setWordWrap(True)
+        layout.addWidget(help_label)
 
-    def add_item(self):
-        val = simpledialog.askstring("新建", "请输入关键字:", parent=self)
-        if val and val.strip(): self.listbox.insert(tk.END, val.strip())
+        add_row = QHBoxLayout()
+        self.input = QLineEdit()
+        self.input.setPlaceholderText("输入规则后按回车")
+        add_action = button("添加", "primary")
+        add_action.clicked.connect(self.add_value)
+        self.input.returnPressed.connect(self.add_value)
+        add_row.addWidget(self.input, 1)
+        add_row.addWidget(add_action)
+        layout.addLayout(add_row)
 
-    def on_ok(self):
-        self.result = list(self.listbox.get(0, tk.END))
-        self.destroy()
+        self.list_widget = QListWidget()
+        self.list_widget.addItems(values)
+        layout.addWidget(self.list_widget, 1)
+
+        actions = QHBoxLayout()
+        remove_action = button("删除所选", "outline")
+        remove_action.clicked.connect(self.remove_selected)
+        clear_action = button("全部清空", "outline")
+        clear_action.clicked.connect(self.list_widget.clear)
+        cancel_action = button("取消", "outline")
+        cancel_action.clicked.connect(self.reject)
+        save_action = button("保存规则", "primary")
+        save_action.clicked.connect(self.accept)
+        actions.addWidget(remove_action)
+        actions.addWidget(clear_action)
+        actions.addStretch()
+        actions.addWidget(cancel_action)
+        actions.addWidget(save_action)
+        layout.addLayout(actions)
+
+    def add_value(self):
+        value = self.input.text().strip()
+        existing = [self.list_widget.item(i).text() for i in range(self.list_widget.count())]
+        if value and value not in existing:
+            self.list_widget.addItem(value)
+            self.input.clear()
+
+    def remove_selected(self):
+        for item in self.list_widget.selectedItems():
+            self.list_widget.takeItem(self.list_widget.row(item))
+
+    def values(self):
+        return [self.list_widget.item(i).text() for i in range(self.list_widget.count())]
 
 
-class NanocoreListEditDialog(tk.Toplevel):
-    def __init__(self, parent, initial_list):
+class ImplantRuleDialog(QDialog):
+    def __init__(self, parent, rule=None):
         super().__init__(parent)
-        self.title("配置纳米核心关键字")
-        center_window(self, parent, 420, 480)
-        self.result = None
-        self.items = list(initial_list)
-        self.transient(parent)
+        self.setWindowTitle("植入体条件")
+        self.resize(430, 300)
+        rule = rule or {"name": "", "model": "全部", "lv": 0}
 
-        tk.Label(self, text="纳米核心关键字（同时满足 AND）亮绿色：", anchor=tk.W, fg="#555").pack(fill=tk.X, padx=10, pady=(10, 0))
-        hint = ("提示：支持通配符 *\n"
-                "  元帅级*      → 匹配所有「元帅级」开头的核心\n"
-                "  *碎星*       → 匹配所有包含「碎星」的核心\n"
-                "  元帅级碎星核心→ 不含 * 时等同普通子串匹配\n"
-                "  *级*核心     → 匹配所有有纳米核心的账号\n"
-                "  *级*智能核心 → 匹配所有有智能纳米核心的账号\n")
-        tk.Label(self, text=hint, anchor=tk.W, fg="#888", justify=tk.LEFT,
-                 font=("Microsoft YaHei", 9)).pack(fill=tk.X, padx=10, pady=(2, 0))
-        list_frame = tk.Frame(self)
-        list_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(10, 5), pady=10)
-        self.listbox = tk.Listbox(list_frame, font=("Microsoft YaHei", 10))
-        self.listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        for item in self.items: self.listbox.insert(tk.END, item)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setSpacing(12)
+        heading = QLabel("植入体条件")
+        heading.setObjectName("panelTitle")
+        layout.addWidget(heading)
 
-        btn_frame = tk.Frame(self)
-        btn_frame.pack(side=tk.RIGHT, fill=tk.Y, padx=(5, 10), pady=10)
-        ttk.Button(btn_frame, text="新建", command=self.add_item).pack(fill=tk.X, pady=2)
-        ttk.Button(btn_frame, text="删除", command=lambda: self.listbox.delete(tk.ANCHOR)).pack(fill=tk.X, pady=2)
-        ttk.Separator(btn_frame, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=10)
-        ttk.Button(btn_frame, text="确定", command=self.on_ok).pack(fill=tk.X, pady=2)
-        self.grab_set()
-        self.wait_window(self)
+        form = QGridLayout()
+        form.setHorizontalSpacing(14)
+        form.setVerticalSpacing(12)
+        self.name_input = QLineEdit(rule.get("name", ""))
+        self.name_input.setPlaceholderText("留空表示任意名称")
+        self.model_input = QComboBox()
+        self.model_input.addItems(["全部", "实验型", "基础型", "标准型", "进阶型"])
+        self.model_input.setCurrentText(rule.get("model", "全部"))
+        self.level_input = QSpinBox()
+        self.level_input.setRange(0, 999)
+        self.level_input.setValue(int(rule.get("lv", 0)))
+        form.addWidget(QLabel("名称包含"), 0, 0)
+        form.addWidget(self.name_input, 0, 1)
+        form.addWidget(QLabel("型号"), 1, 0)
+        form.addWidget(self.model_input, 1, 1)
+        form.addWidget(QLabel("最低等级"), 2, 0)
+        form.addWidget(self.level_input, 2, 1)
+        form.setColumnStretch(1, 1)
+        layout.addLayout(form)
+        note = QLabel("每条规则会分配到一个不同的植入体。")
+        note.setProperty("muted", True)
+        layout.addWidget(note)
+        layout.addStretch()
 
-    def add_item(self):
-        val = simpledialog.askstring("新建", "请输入关键字（支持 * 通配符）:", parent=self)
-        if val and val.strip(): self.listbox.insert(tk.END, val.strip())
+        actions = QHBoxLayout()
+        actions.addStretch()
+        cancel_action = button("取消", "outline")
+        cancel_action.clicked.connect(self.reject)
+        save_action = button("保存", "primary")
+        save_action.clicked.connect(self.accept)
+        actions.addWidget(cancel_action)
+        actions.addWidget(save_action)
+        layout.addLayout(actions)
 
-    def on_ok(self):
-        self.result = list(self.listbox.get(0, tk.END))
-        self.destroy()
+    def value(self):
+        return {
+            "name": self.name_input.text().strip(),
+            "model": self.model_input.currentText(),
+            "lv": self.level_input.value(),
+        }
 
 
-class ImplantEntryDialog(tk.Toplevel):
-    def __init__(self, parent, init_name="", init_model="全部", init_lv=0):
+class ImplantRulesDialog(QDialog):
+    def __init__(self, parent, rules):
         super().__init__(parent)
-        self.title("配置植入体规则")
-        center_window(self, parent, 320, 240)
-        self.result = None
-        self.transient(parent)
+        self.setWindowTitle("植入体规则")
+        self.resize(680, 480)
+        self.rules = [dict(rule) for rule in rules]
 
-        tk.Label(self, text="植入体名称:").grid(row=0, column=0, padx=10, pady=10, sticky=tk.E)
-        self.name_entry = ttk.Entry(self, width=18)
-        self.name_entry.insert(0, init_name)
-        self.name_entry.grid(row=0, column=1, padx=10, pady=10, sticky=tk.W)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(22, 22, 22, 22)
+        layout.setSpacing(12)
+        heading = QLabel("植入体规则")
+        heading.setObjectName("panelTitle")
+        layout.addWidget(heading)
+        note = QLabel("所有规则需要同时满足，并且每条规则对应不同的植入体。")
+        note.setProperty("muted", True)
+        layout.addWidget(note)
 
-        tk.Label(self, text="要求型号:").grid(row=1, column=0, padx=10, pady=10, sticky=tk.E)
-        self.model_combo = ttk.Combobox(self, values=["全部", "实验型", "基础型", "标准型", "进阶型"], state="readonly",
-                                        width=15)
-        self.model_combo.set(init_model)
-        self.model_combo.grid(row=1, column=1, padx=10, pady=10, sticky=tk.W)
+        self.table = QTableWidget(0, 3)
+        self.table.setHorizontalHeaderLabels(["名称包含", "型号", "最低等级"])
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.table.verticalHeader().setVisible(False)
+        self.table.doubleClicked.connect(self.edit_rule)
+        layout.addWidget(self.table, 1)
 
-        tk.Label(self, text="最低等级:").grid(row=2, column=0, padx=10, pady=10, sticky=tk.E)
-        self.lv_entry = ttk.Entry(self, width=18)
-        self.lv_entry.insert(0, str(init_lv))
-        self.lv_entry.grid(row=2, column=1, padx=10, pady=10, sticky=tk.W)
+        actions = QHBoxLayout()
+        add_action = button("新增条件", "filter")
+        add_action.clicked.connect(self.add_rule)
+        edit_action = button("修改", "outline")
+        edit_action.clicked.connect(self.edit_rule)
+        remove_action = button("删除", "danger")
+        remove_action.clicked.connect(self.remove_rule)
+        cancel_action = button("取消", "outline")
+        cancel_action.clicked.connect(self.reject)
+        save_action = button("保存规则", "primary")
+        save_action.clicked.connect(self.accept)
+        actions.addWidget(add_action)
+        actions.addWidget(edit_action)
+        actions.addWidget(remove_action)
+        actions.addStretch()
+        actions.addWidget(cancel_action)
+        actions.addWidget(save_action)
+        layout.addLayout(actions)
+        self.refresh()
 
-        btn_frame = tk.Frame(self)
-        btn_frame.grid(row=3, column=0, columnspan=2, pady=15)
-        ttk.Button(btn_frame, text="保存", command=self.on_ok).pack(side=tk.LEFT, padx=10)
-        ttk.Button(btn_frame, text="取消", command=self.destroy).pack(side=tk.LEFT, padx=10)
-        self.grab_set()
-        self.wait_window(self)
+    def refresh(self):
+        self.table.setRowCount(len(self.rules))
+        for row, rule in enumerate(self.rules):
+            self.table.setItem(row, 0, QTableWidgetItem(rule.get("name") or "任意"))
+            self.table.setItem(row, 1, QTableWidgetItem(rule.get("model", "全部")))
+            self.table.setItem(row, 2, QTableWidgetItem(str(rule.get("lv", 0))))
 
-    def on_ok(self):
+    def add_rule(self):
+        dialog = ImplantRuleDialog(self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.rules.append(dialog.value())
+            self.refresh()
+
+    def edit_rule(self):
+        row = self.table.currentRow()
+        if row < 0:
+            return
+        dialog = ImplantRuleDialog(self, self.rules[row])
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.rules[row] = dialog.value()
+            self.refresh()
+            self.table.selectRow(row)
+
+    def remove_rule(self):
+        row = self.table.currentRow()
+        if row >= 0:
+            del self.rules[row]
+            self.refresh()
+
+
+class MetricCard(QFrame):
+    def __init__(self, title):
+        super().__init__()
+        self.setProperty("metric", True)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setSpacing(2)
+        label = QLabel(title)
+        label.setProperty("muted", True)
+        self.value_label = QLabel("—")
+        self.value_label.setObjectName("metricValue")
+        layout.addWidget(label)
+        layout.addWidget(self.value_label)
+
+    def set_value(self, value):
+        self.value_label.setText(display_value(value))
+
+
+class CharacterDetailWidget(QFrame):
+    open_requested = Signal(str)
+
+    def __init__(self):
+        super().__init__()
+        self.setProperty("card", True)
+        self.setMinimumWidth(420)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.account = None
+        self.filters = {}
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 14, 16, 16)
+        layout.setSpacing(12)
+
+        header = QHBoxLayout()
+        title_box = QVBoxLayout()
+        title_box.setSpacing(2)
+        self.name_label = QLabel("选择一个角色")
+        self.name_label.setObjectName("detailName")
+        self.id_label = QLabel("右侧会显示整理后的角色档案")
+        self.id_label.setProperty("muted", True)
+        title_box.addWidget(self.name_label)
+        title_box.addWidget(self.id_label)
+        header.addLayout(title_box, 1)
+        self.open_button = button("打开藏宝阁", "outline")
+        self.open_button.setVisible(False)
+        self.open_button.clicked.connect(self.open_page)
+        header.addWidget(self.open_button)
+        layout.addLayout(header)
+
+        metrics_layout = QGridLayout()
+        metrics_layout.setSpacing(7)
+        self.metrics = {}
+        for index, key in enumerate(("价格", "技能点", "保险点", "洗点", "自由点")):
+            metric = MetricCard(key)
+            metrics_layout.addWidget(metric, index // 3, index % 3)
+            self.metrics[key] = metric
+        layout.addLayout(metrics_layout)
+
+        self.tabs = QTabWidget()
+        layout.addWidget(self.tabs, 1)
+        self._build_overview_tab()
+        self._build_skills_tab()
+        self._build_implants_tab()
+        self._build_assets_tab()
+
+    def _build_overview_tab(self):
+        self.overview_scroll = QScrollArea()
+        self.overview_scroll.setWidgetResizable(True)
+        self.overview_content = QWidget()
+        self.overview_layout = QVBoxLayout(self.overview_content)
+        self.overview_layout.setContentsMargins(12, 12, 12, 12)
+        self.overview_layout.setSpacing(10)
+        self.overview_layout.addStretch()
+        self.overview_scroll.setWidget(self.overview_content)
+        self.tabs.addTab(self.overview_scroll, "概览")
+
+    def _build_skills_tab(self):
+        self.skills_tree = QTreeWidget()
+        self.skills_tree.setHeaderLabels(["技能分类 / 技能", "数量或等级"])
+        self.skills_tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.skills_tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        self.skills_tree.setAlternatingRowColors(True)
+        self.tabs.addTab(self.skills_tree, "技能")
+
+    def _build_implants_tab(self):
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(10)
+        implant_title = QLabel("植入体")
+        implant_title.setObjectName("sectionTitle")
+        layout.addWidget(implant_title)
+        self.implant_table = QTableWidget(0, 3)
+        self.implant_table.setHorizontalHeaderLabels(["名称与型号", "等级", "通用元件"])
+        implant_header = self.implant_table.horizontalHeader()
+        implant_header.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
+        implant_header.resizeSection(0, 180)
+        implant_header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        implant_header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        self.implant_table.verticalHeader().setVisible(False)
+        self.implant_table.setAlternatingRowColors(True)
+        self.implant_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        layout.addWidget(self.implant_table, 3)
+        core_title = QLabel("纳米核心")
+        core_title.setObjectName("sectionTitle")
+        layout.addWidget(core_title)
+        self.core_list = QListWidget()
+        self.core_list.setAlternatingRowColors(True)
+        layout.addWidget(self.core_list, 2)
+        self.tabs.addTab(tab, "植入体与核心")
+
+    def _build_assets_tab(self):
+        self.assets_tree = QTreeWidget()
+        self.assets_tree.setHeaderLabels(["资产", "数量 / 内容"])
+        self.assets_tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.assets_tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        self.assets_tree.setAlternatingRowColors(True)
+        self.tabs.addTab(self.assets_tree, "资产")
+
+    def set_account(self, sn, account, filters):
+        self.account = account
+        self.filters = filters
+        assets = account.get("精简资产数据", {})
+        basic = assets.get("人物", {}).get("基础信息", {})
+        currency = assets.get("货币", {})
+
+        self.name_label.setText(account.get("真实昵称") or "未命名角色")
+        self.id_label.setText(f"编号 {sn}  ·  {account.get('服务器') or '未知服务器'}")
+        self.open_button.setVisible(bool(account.get("藏宝阁链接")))
+        self.metrics["价格"].set_value(f"¥{float(account.get('价格', 0) or 0):,.0f}")
+        self.metrics["技能点"].set_value(format_number(basic.get("技能点", 0)))
+        self.metrics["保险点"].set_value(format_number(currency.get("保险点", 0)))
+        self.metrics["洗点"].set_value(format_number(basic.get("洗点点数", 0)))
+        self.metrics["自由点"].set_value(format_number(basic.get("自由技能点", 0)))
+
+        self._populate_overview(account, assets)
+        self._populate_skills(assets.get("技能", {}), filters.get("skill", []))
+        self._populate_implants_and_cores(assets, filters)
+        self._populate_assets(assets.get("资产", {}))
+
+    def _detail_section(self, title, mapping):
+        section = QFrame()
+        section.setProperty("detailSection", True)
+        layout = QVBoxLayout(section)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(9)
+        heading = QLabel(title)
+        heading.setObjectName("sectionTitle")
+        layout.addWidget(heading)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(16)
+        grid.setVerticalSpacing(8)
+        items = list(mapping.items())
+        for index, (key, value) in enumerate(items):
+            pair_column = index % 2
+            row = index // 2
+            label = QLabel(str(key))
+            label.setProperty("muted", True)
+            value_label = QLabel(display_value(value))
+            value_label.setProperty("value", True)
+            value_label.setWordWrap(True)
+            grid.addWidget(label, row, pair_column * 2)
+            grid.addWidget(value_label, row, pair_column * 2 + 1)
+        grid.setColumnStretch(1, 1)
+        grid.setColumnStretch(3, 1)
+        layout.addLayout(grid)
+        return section
+
+    def _populate_overview(self, account, assets):
+        clear_layout(self.overview_layout)
+        basic = dict(assets.get("人物", {}).get("基础信息", {}))
+        basic.pop("技能点", None)
+        basic.pop("洗点点数", None)
+        basic.pop("自由技能点", None)
+        listing = {
+            "服务器": account.get("服务器"),
+            "在售状态": account.get("在售状态", "在售"),
+            "AUR": account.get("AUR"),
+            "PLEX": account.get("PLEX"),
+            "最后更新": account.get("抓取时间"),
+        }
+        self.overview_layout.addWidget(self._detail_section("交易信息", listing))
+        if basic:
+            self.overview_layout.addWidget(self._detail_section("角色信息", basic))
+        cognition = assets.get("人物", {}).get("认知神经科学", {})
+        if cognition:
+            self.overview_layout.addWidget(self._detail_section("认知神经科学", cognition))
+        currency = assets.get("货币", {})
+        if currency:
+            self.overview_layout.addWidget(self._detail_section("货币与积分", currency))
+        self.overview_layout.addStretch()
+
+    def _populate_skills(self, skills, keywords):
+        self.skills_tree.clear()
+        match_color = QColor("#F7E7A9")
+        for category, entries in skills.items():
+            parent = QTreeWidgetItem([str(category), f"{len(entries)} 项"])
+            parent.setFont(0, QFont("Microsoft YaHei UI", 10, QFont.Weight.DemiBold))
+            self.skills_tree.addTopLevelItem(parent)
+            for skill in entries:
+                child = QTreeWidgetItem([str(skill), ""])
+                if keywords and any(keyword.lower() in str(skill).lower() for keyword in keywords):
+                    child.setBackground(0, match_color)
+                parent.addChild(child)
+        if self.skills_tree.topLevelItemCount():
+            self.skills_tree.topLevelItem(0).setExpanded(True)
+
+    def _populate_implants_and_cores(self, assets, filters):
+        implants = assets.get("人物", {}).get("植入体", [])
+        rules = filters.get("imp", [])
+        self.implant_table.setRowCount(len(implants))
+        for row, implant in enumerate(implants):
+            values = [
+                implant.get("名称", "—"),
+                str(implant.get("等级", "—")),
+                implant.get("通用元件", "无"),
+            ]
+            matched = bool(rules and any(implant_matches_rule(implant, rule) for rule in rules))
+            for column, value in enumerate(values):
+                item = QTableWidgetItem(display_value(value))
+                item.setToolTip(display_value(value))
+                if matched:
+                    item.setBackground(QColor("#DCEAF4"))
+                self.implant_table.setItem(row, column, item)
+
+        self.core_list.clear()
+        core_rules = filters.get("nanocore", [])
+        matched_names = set(matching_nanocores(assets, core_rules))
+        for core_name in nanocore_candidates(assets):
+            item = QListWidgetItem(core_name)
+            item.setToolTip(core_name)
+            if core_name in matched_names:
+                item.setBackground(QColor("#CFE8E3"))
+            self.core_list.addItem(item)
+        if not self.core_list.count():
+            self.core_list.addItem("未发现可识别的纳米核心")
+
+    def _populate_assets(self, assets):
+        self.assets_tree.clear()
+        for key, value in assets.items():
+            item = QTreeWidgetItem([str(key), ""])
+            item.setFont(0, QFont("Microsoft YaHei UI", 10, QFont.Weight.DemiBold))
+            self.assets_tree.addTopLevelItem(item)
+            self._append_asset_nodes(item, value)
+        if self.assets_tree.topLevelItemCount():
+            self.assets_tree.topLevelItem(0).setExpanded(True)
+
+    def _append_asset_nodes(self, parent, value):
+        if isinstance(value, dict):
+            for key, child_value in value.items():
+                if isinstance(child_value, (dict, list)):
+                    child = QTreeWidgetItem([str(key), ""])
+                    parent.addChild(child)
+                    self._append_asset_nodes(child, child_value)
+                else:
+                    parent.addChild(QTreeWidgetItem([str(key), display_value(child_value)]))
+        elif isinstance(value, list):
+            for child_value in value:
+                if isinstance(child_value, (dict, list)):
+                    child = QTreeWidgetItem(["项目", ""])
+                    parent.addChild(child)
+                    self._append_asset_nodes(child, child_value)
+                else:
+                    parent.addChild(QTreeWidgetItem([display_value(child_value), ""]))
+        else:
+            parent.setText(1, display_value(value))
+
+    def open_page(self):
+        if self.account and self.account.get("藏宝阁链接"):
+            self.open_requested.emit(self.account["藏宝阁链接"])
+
+
+class CrawlWorker(QThread):
+    log = Signal(str, str)
+    result_ready = Signal(object)
+
+    def __init__(self, max_scrolls, stop_event, parent=None):
+        super().__init__(parent)
+        self.max_scrolls = max_scrolls
+        self.stop_event = stop_event
+
+    def run(self):
         try:
-            lv = int(self.lv_entry.get())
-        except:
-            messagebox.showerror("错误", "等级必须为数字"); return
-        self.result = {"name": self.name_entry.get().strip(), "model": self.model_combo.get(), "lv": lv}
-        self.destroy()
+            from playwright.sync_api import sync_playwright
+
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.connect_over_cdp("http://localhost:9222")
+                if not browser.contexts:
+                    raise RuntimeError("Chrome 中没有可用页面")
+                context = browser.contexts[0]
+                page = next((page for page in context.pages if "/cgi/mweb/pl" in page.url), None)
+                if page is None:
+                    page = context.new_page()
+                    self.log.emit("正在打开藏宝阁商品列表", "")
+                    page.goto("https://evem.cbg.163.com/cgi/mweb/pl", wait_until="domcontentloaded")
+                    if self.stop_event.wait(1):
+                        self.result_ready.emit(scan.ScanResult(True, stopped=True, message="任务已停止"))
+                        return
+
+            result = scan.run_scan(
+                self.max_scrolls,
+                db_file=DB_FILE,
+                logger=lambda message: self.log.emit(str(message), ""),
+                stop_event=self.stop_event,
+            )
+        except Exception as exc:
+            result = scan.ScanResult(
+                False,
+                stopped=self.stop_event.is_set(),
+                message=f"运行异常：{exc}",
+            )
+            self.log.emit(result.message, "error")
+        self.result_ready.emit(result)
 
 
-class ImplantListEditDialog(tk.Toplevel):
-    def __init__(self, parent, initial_list):
-        super().__init__(parent)
-        self.title("植入体规则集管理器")
-        center_window(self, parent, 480, 420)
-        self.result = None
-        self.items = list(initial_list)
-        self.transient(parent)
+class EveSearchApp(QMainWindow):
+    update_found = Signal(str)
 
-        tk.Label(self, text="需同时满足 (AND) 的植入体条件 淡蓝色：", anchor=tk.W, fg="#555").pack(fill=tk.X, padx=10,
-                                                                                           pady=(10, 0))
-        list_frame = tk.Frame(self)
-        list_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(10, 5), pady=10)
-        self.listbox = tk.Listbox(list_frame, font=("Microsoft YaHei", 10))
-        self.listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        self.refresh_listbox()
+    # 兼容既有调用，同时让筛选逻辑保持可独立测试。
+    _safe_int = staticmethod(safe_int)
+    _match_wildcard = staticmethod(match_wildcard)
+    _nanocore_candidates = staticmethod(nanocore_candidates)
+    _matching_nanocores = staticmethod(matching_nanocores)
+    _implants_match_rules = staticmethod(implants_match_rules)
+    _parse_version = staticmethod(parse_version)
+    _version_gt = staticmethod(version_gt)
 
-        btn_frame = tk.Frame(self)
-        btn_frame.pack(side=tk.RIGHT, fill=tk.Y, padx=(5, 10), pady=10)
-        ttk.Button(btn_frame, text="新建规则", command=self.add_item).pack(fill=tk.X, pady=2)
-        ttk.Button(btn_frame, text="修改规则", command=self.edit_item).pack(fill=tk.X, pady=2)
-        ttk.Button(btn_frame, text="删除规则", command=self.delete_item).pack(fill=tk.X, pady=2)
-        ttk.Separator(btn_frame, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=10)
-        ttk.Button(btn_frame, text="确定保存", command=self.on_ok).pack(fill=tk.X, pady=2)
-        self.grab_set()
-        self.wait_window(self)
-
-    def refresh_listbox(self):
-        self.listbox.delete(0, tk.END)
-        for item in self.items:
-            name = item['name'] if item['name'] else "(任意)"
-            self.listbox.insert(tk.END, f"[{name}] | {item['model']} | Lv.{item['lv']}")
-
-    def add_item(self):
-        dialog = ImplantEntryDialog(self)
-        if dialog.result: self.items.append(dialog.result); self.refresh_listbox()
-
-    def edit_item(self):
-        sel = self.listbox.curselection()
-        if sel:
-            idx = sel[0]
-            dialog = ImplantEntryDialog(self, self.items[idx]['name'], self.items[idx]['model'], self.items[idx]['lv'])
-            if dialog.result: self.items[idx] = dialog.result; self.refresh_listbox()
-
-    def delete_item(self):
-        sel = self.listbox.curselection()
-        if sel: del self.items[sel[0]]; self.refresh_listbox()
-
-    def on_ok(self):
-        self.result = self.items
-        self.destroy()
-
-
-# ================= 主程序 =================
-
-class EveSearchApp:
-    def __init__(self, root):
-        self.root = root
-        self.root.title("EVE 藏宝阁检索系统 V2.2.1 - by SakikoTogawa0214")
-        self.root.geometry("1300x980")
-        center_window(self.root, self.root, 1300, 980)
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("EVE藏宝阁检索工具 V3.0 by SakikoTogawa0124")
+        self.resize(1520, 930)
+        self.setMinimumSize(1180, 760)
 
         self.all_data = {}
         self.filtered_data = {}
         self.filter_lists = {"skill": [], "global": [], "imp": [], "nanocore": []}
-        self.sort_states = {}  # col -> "asc" | "desc"
+        self.rule_summaries = {}
+        self.stop_event = threading.Event()
+        self.crawl_worker = None
+        self.log_lines = []
 
-        self.load_data()
+        self.load_data(show_error=False)
         self.build_ui()
         self.do_search()
+        self.update_found.connect(self.prompt_update)
         self.check_for_updates()
 
-    def load_data(self):
-        try:
-            if os.path.exists(DB_FILE):
-                with open(DB_FILE, "r", encoding="utf-8") as f:
-                    self.all_data = json.load(f)
-            else:
-                self.all_data = {}
-        except:
-            self.all_data = {}
-
     def build_ui(self):
-        # --- 筛选与控制区 ---
-        filter_frame = tk.LabelFrame(self.root, text="🚀 筛选与控制面板", padx=10, pady=10)
-        filter_frame.pack(fill=tk.X, padx=10, pady=5)
+        root = QWidget()
+        root.setObjectName("appRoot")
+        root_layout = QVBoxLayout(root)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
+        root_layout.addWidget(self.build_top_bar())
 
-        # 统一配置列权重，确保拉伸均匀
-        for i in range(6): filter_frame.columnconfigure(i, weight=1)
-        filter_frame.columnconfigure(6, weight=0)  # 按钮列
-        filter_frame.columnconfigure(7, weight=0)
+        workspace = QWidget()
+        workspace_layout = QHBoxLayout(workspace)
+        workspace_layout.setContentsMargins(18, 16, 18, 16)
+        workspace_layout.setSpacing(14)
+        workspace_layout.addWidget(self.build_filter_panel())
 
-        # --- 第一排：基础数值筛选 ---
-        tk.Label(filter_frame, text="最高价格:").grid(row=0, column=0, sticky=tk.E)
-        self.price_entry = ttk.Entry(filter_frame, width=12)
-        self.price_entry.grid(row=0, column=1, sticky=tk.W)
+        content_splitter = QSplitter(Qt.Orientation.Horizontal)
+        content_splitter.setChildrenCollapsible(False)
+        content_splitter.addWidget(self.build_results_panel())
+        self.detail_panel = CharacterDetailWidget()
+        self.detail_panel.open_requested.connect(webbrowser.open)
+        content_splitter.addWidget(self.detail_panel)
+        content_splitter.setSizes([680, 570])
+        workspace_layout.addWidget(content_splitter, 1)
+        root_layout.addWidget(workspace, 1)
+        self.setCentralWidget(root)
 
-        tk.Label(filter_frame, text="总技能点(万):").grid(row=0, column=2, sticky=tk.E)
-        self.sp_entry = ttk.Entry(filter_frame, width=12)
-        self.sp_entry.grid(row=0, column=3, sticky=tk.W)
+        status = QStatusBar()
+        status.showMessage("就绪")
+        self.setStatusBar(status)
+        self.build_log_dock()
 
-        tk.Label(filter_frame, text="最低保险点:").grid(row=0, column=4, sticky=tk.E)
-        self.ins_entry = ttk.Entry(filter_frame, width=12)
-        self.ins_entry.grid(row=0, column=5, sticky=tk.W)
+    def build_top_bar(self):
+        top = QFrame()
+        top.setObjectName("topBar")
+        top.setFixedHeight(82)
+        layout = QHBoxLayout(top)
+        layout.setContentsMargins(24, 12, 24, 12)
+        layout.setSpacing(10)
 
-        # --- 第二排：点数进阶筛选 (洗点与自由点) ---
-        tk.Label(filter_frame, text="最低洗点点数(万):").grid(row=1, column=0, sticky=tk.E)
-        self.reset_sp_entry = ttk.Entry(filter_frame, width=12)
-        self.reset_sp_entry.grid(row=1, column=1, sticky=tk.W)
+        title_box = QVBoxLayout()
+        title_box.setSpacing(2)
+        title = QLabel("EVE藏宝阁检索工具")
+        title.setObjectName("appTitle")
+        subtitle = QLabel("by SakikoTogawa0124")
+        subtitle.setObjectName("appSubtitle")
+        title_box.addWidget(title)
+        title_box.addWidget(subtitle)
+        layout.addLayout(title_box)
+        layout.addStretch()
 
-        tk.Label(filter_frame, text="最低自由点数(万):").grid(row=1, column=2, sticky=tk.E)
-        self.free_sp_entry = ttk.Entry(filter_frame, width=12)
-        self.free_sp_entry.grid(row=1, column=3, sticky=tk.W)
+        self.data_chip = QLabel("本地数据 0")
+        self.data_chip.setProperty("chip", True)
+        self.browser_chip = QLabel("浏览器未检测")
+        self.browser_chip.setProperty("chip", True)
+        log_button = button("运行日志", "header")
+        log_button.clicked.connect(self.toggle_log)
+        layout.addWidget(self.data_chip)
+        layout.addWidget(self.browser_chip)
+        layout.addWidget(log_button)
+        return top
 
-        # --- 第三排：关键词配置 (技能与全局) ---
-        ttk.Button(filter_frame, text="配置技能", width=8, command=lambda: self.edit_list("skill")).grid(row=2,
-                                                                                                         column=0,
-                                                                                                         pady=5)
-        self.skill_show = ttk.Entry(filter_frame, state='readonly')
-        self.skill_show.grid(row=2, column=1, columnspan=2, sticky="ew", padx=5)
+    def build_filter_panel(self):
+        panel = QFrame()
+        panel.setProperty("card", True)
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(17, 16, 17, 16)
+        layout.setSpacing(7)
 
-        ttk.Button(filter_frame, text="全局包含", width=8, command=lambda: self.edit_list("global")).grid(row=2,
-                                                                                                          column=3)
-        self.global_show = ttk.Entry(filter_frame, state='readonly')
-        self.global_show.grid(row=2, column=4, columnspan=2, sticky="ew", padx=5)
+        title = QLabel("筛选条件")
+        title.setObjectName("panelTitle")
+        note = QLabel("所有已设置条件均需同时满足")
+        note.setProperty("muted", True)
+        layout.addWidget(title)
+        layout.addWidget(note)
 
-        # --- 第四排：植入体规则  ---
-        ttk.Button(filter_frame, text="植入体规则", width=10, command=self.edit_implants).grid(row=3, column=0, pady=5)
-        self.imp_show = ttk.Entry(filter_frame, state='readonly')
-        self.imp_show.grid(row=3, column=1, columnspan=5, sticky="ew", padx=5)
+        numeric_grid = QGridLayout()
+        numeric_grid.setHorizontalSpacing(9)
+        numeric_grid.setVerticalSpacing(7)
+        self.price_input = self.add_numeric_field(numeric_grid, 0, 0, "最高价格")
+        self.skill_input = self.add_numeric_field(numeric_grid, 0, 1, "最低技能点（万）")
+        self.insurance_input = self.add_numeric_field(numeric_grid, 1, 0, "最低保险点")
+        self.reset_input = self.add_numeric_field(numeric_grid, 1, 1, "最低洗点（万）")
+        self.free_input = self.add_numeric_field(numeric_grid, 2, 0, "最低自由点（万）", span=2)
+        layout.addLayout(numeric_grid)
 
-        # --- 第五排：纳米核心关键字 ---
-        ttk.Button(filter_frame, text="纳米核心", width=10, command=lambda: self.edit_list("nanocore")).grid(row=4, column=0, pady=5)
-        self.nanocore_show = ttk.Entry(filter_frame, state='readonly')
-        self.nanocore_show.grid(row=4, column=1, columnspan=5, sticky="ew", padx=5)
+        rule_title = QLabel("关键词与资产规则")
+        rule_title.setObjectName("sectionTitle")
+        layout.addWidget(rule_title)
+        self.add_rule_row(layout, "skill", "技能关键词", self.edit_skill_rules)
+        self.add_rule_row(layout, "global", "全局包含", self.edit_global_rules)
+        self.add_rule_row(layout, "imp", "植入体规则", self.edit_implant_rules)
+        self.add_rule_row(layout, "nanocore", "纳米核心", self.edit_nanocore_rules)
 
-        # --- 右侧固定按钮区 (跨多行显示) ---
-        ttk.Button(filter_frame, text="🔍 立即检索", command=self.do_search).grid(row=0, column=6, rowspan=2, padx=10,
-                                                                                 sticky="nsew")
-        ttk.Button(filter_frame, text="🔄 重置", command=self.reset_filters).grid(row=2, column=6, rowspan=2, padx=10,
-                                                                                 sticky="nsew")
+        search_button = button("开始检索", "primary")
+        search_button.setMinimumHeight(44)
+        search_button.clicked.connect(self.do_search)
+        reset_button = button("清空全部条件", "outline")
+        reset_button.clicked.connect(self.reset_filters)
+        layout.addWidget(search_button)
+        layout.addWidget(reset_button)
 
-        ttk.Button(filter_frame, text="🌐 检测环境", command=self.check_browser).grid(row=0, column=7, rowspan=2, padx=5,
-                                                                                     sticky="nsew")
-        ttk.Button(filter_frame, text="⚡ 开始爬取", command=self.start_crawl_task).grid(row=2, column=7, rowspan=2,
-                                                                                        padx=5, sticky="nsew")
+        divider = QFrame()
+        divider.setFrameShape(QFrame.Shape.HLine)
+        divider.setStyleSheet("color:#DDE3E7;")
+        layout.addWidget(divider)
 
-        # --- 数据面板 ---
-        main_pane = ttk.PanedWindow(self.root, orient=tk.HORIZONTAL)
-        main_pane.pack(fill=tk.BOTH, expand=True, padx=10, pady=5)
+        data_title = QLabel("在售数据")
+        data_title.setObjectName("sectionTitle")
+        layout.addWidget(data_title)
+        self.crawl_status = QLabel("尚未运行更新任务")
+        self.crawl_status.setProperty("muted", True)
+        self.crawl_status.setWordWrap(True)
+        layout.addWidget(self.crawl_status)
 
-        self.tree = ttk.Treeview(main_pane, columns=("id", "name", "price", "sp", "ins", "reset_sp", "free_sp"), show="headings")
-        sortable_cols = {"price", "sp", "ins", "reset_sp", "free_sp"}
-        for col, head in zip(self.tree["columns"], ["编号", "角色昵称", "价格", "总技能点", "保险点", "洗点", "自由点"]):
-            if col in sortable_cols:
-                self.tree.heading(col, text=head, command=lambda c=col: self.sort_treeview(c))
-            else:
-                self.tree.heading(col, text=head)
-        self.tree.column("id", width=80, anchor=tk.E)
-        self.tree.column("name", width=150, anchor=tk.E)
-        self.tree.column("price", width=80, anchor=tk.E)
-        self.tree.column("sp", width=100, anchor=tk.E)
-        self.tree.column("ins", width=100, anchor=tk.E)
-        self.tree.column("reset_sp", width=80, anchor=tk.E)
-        self.tree.column("free_sp", width=80, anchor=tk.E)
-        main_pane.add(self.tree, weight=3)
+        browser_button = button("检测浏览器", "outline")
+        browser_button.clicked.connect(self.check_browser)
+        self.update_button = button("更新数据")
+        self.update_button.clicked.connect(self.start_crawl)
+        self.stop_button = button("停止任务", "danger")
+        self.stop_button.setEnabled(False)
+        self.stop_button.clicked.connect(self.stop_crawl)
+        data_actions = QHBoxLayout()
+        data_actions.setSpacing(7)
+        data_actions.addWidget(browser_button, 1)
+        data_actions.addWidget(self.update_button, 1)
+        layout.addLayout(data_actions)
+        layout.addWidget(self.stop_button)
+        layout.addStretch()
+        panel.setMinimumHeight(panel.sizeHint().height())
 
-        detail_frame = tk.Frame(main_pane)
-        nav_frame = tk.Frame(detail_frame)
-        nav_frame.pack(fill=tk.X, pady=(0, 2))
-        ttk.Button(nav_frame, text="◀ 上一个", width=9, command=self.goto_prev_highlight).pack(side=tk.LEFT, padx=2)
-        ttk.Button(nav_frame, text="下一个 ▶", width=9, command=self.goto_next_highlight).pack(side=tk.LEFT, padx=2)
-        self.hl_nav_label = tk.Label(nav_frame, text="", fg="#888", font=("Microsoft YaHei", 9))
-        self.hl_nav_label.pack(side=tk.LEFT, padx=10)
-        self.detail_text = tk.Text(detail_frame, wrap=tk.WORD, state=tk.DISABLED, font=("Consolas", 10))
-        self.detail_text.pack(fill=tk.BOTH, expand=True)
-        main_pane.add(detail_frame, weight=2)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setMinimumWidth(300)
+        scroll.setMaximumWidth(340)
+        scroll.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
+        scroll.setWidget(panel)
+        return scroll
 
-        # --- 日志显示 ---
-        log_frame = tk.LabelFrame(self.root, text="实时运行状态", padx=5, pady=5)
-        log_frame.pack(fill=tk.X, padx=10, pady=5)
-        self.log_text = tk.Text(log_frame, height=10, font=("Consolas", 9), bg="#1e1e1e", fg="#d4d4d4",
-                                state=tk.DISABLED)
-        self.log_text.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        log_scroll = ttk.Scrollbar(log_frame, orient=tk.VERTICAL, command=self.log_text.yview)
-        log_scroll.pack(side=tk.RIGHT, fill=tk.Y);
-        self.log_text.configure(yscrollcommand=log_scroll.set)
+    def add_numeric_field(self, grid, row, column, label, span=1):
+        box = QWidget()
+        box.setMinimumHeight(58)
+        box_layout = QVBoxLayout(box)
+        box_layout.setContentsMargins(0, 0, 0, 0)
+        box_layout.setSpacing(4)
+        text = QLabel(label)
+        text.setProperty("muted", True)
+        field = QLineEdit()
+        field.setPlaceholderText("不限")
+        field.returnPressed.connect(self.do_search)
+        box_layout.addWidget(text)
+        box_layout.addWidget(field)
+        grid.addWidget(box, row, column, 1, span)
+        return field
 
-        self.log_text.tag_config("success", foreground="#a3d900")
-        self.log_text.tag_config("error", foreground="#ff4b4b")
-        self.log_text.tag_config("warning", foreground="#ffaa00")
+    def add_rule_row(self, parent_layout, key, label, callback):
+        row = QFrame()
+        row.setProperty("ruleRow", True)
+        row_layout = QHBoxLayout(row)
+        row_layout.setContentsMargins(9, 6, 7, 6)
+        row_layout.setSpacing(8)
+        text_box = QVBoxLayout()
+        text_box.setSpacing(1)
+        title = QLabel(label)
+        title.setProperty("value", True)
+        summary = QLabel("未设置")
+        summary.setProperty("muted", True)
+        text_box.addWidget(title)
+        text_box.addWidget(summary)
+        row_layout.addLayout(text_box, 1)
+        edit_button = button("编辑", "filter")
+        edit_button.clicked.connect(callback)
+        row_layout.addWidget(edit_button)
+        parent_layout.addWidget(row)
+        self.rule_summaries[key] = summary
 
-        self.status_var = tk.StringVar()
-        tk.Label(self.root, textvariable=self.status_var, bd=1, relief=tk.SUNKEN, anchor=tk.W).pack(side=tk.BOTTOM,
-                                                                                                    fill=tk.X)
+    def build_results_panel(self):
+        panel = QFrame()
+        panel.setProperty("card", True)
+        panel.setMinimumWidth(380)
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
 
-        self.tree.bind("<<TreeviewSelect>>", self.on_select)
-        self.tree.bind("<Double-1>", self.on_double_click)
+        header = QWidget()
+        header_layout = QHBoxLayout(header)
+        header_layout.setContentsMargins(16, 13, 16, 11)
+        title = QLabel("检索结果")
+        title.setObjectName("panelTitle")
+        self.result_badge = QLabel("0 条")
+        self.result_badge.setProperty("badge", True)
+        header_layout.addWidget(title)
+        header_layout.addWidget(self.result_badge)
+        header_layout.addStretch()
+        layout.addWidget(header)
 
-    # ================= 检索核心逻辑 =================
+        self.result_table = QTableWidget(0, 7)
+        self.result_table.setHorizontalHeaderLabels(
+            ["角色", "价格", "技能点", "保险点", "洗点", "自由点", "编号"]
+        )
+        self.result_table.verticalHeader().setVisible(False)
+        self.result_table.setAlternatingRowColors(True)
+        self.result_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.result_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.result_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.result_table.setSortingEnabled(True)
+        header_view = self.result_table.horizontalHeader()
+        header_view.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for column in range(1, 6):
+            header_view.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
+        header_view.setSectionResizeMode(6, QHeaderView.ResizeMode.ResizeToContents)
+        self.result_table.itemSelectionChanged.connect(self.show_selected_account)
+        self.result_table.itemDoubleClicked.connect(lambda _item: self.open_selected_account())
+        layout.addWidget(self.result_table, 1)
+        return panel
+
+    def build_log_dock(self):
+        self.log_dock = QDockWidget("运行日志", self)
+        self.log_dock.setAllowedAreas(Qt.DockWidgetArea.BottomDockWidgetArea)
+        self.log_view = QTextEdit()
+        self.log_view.setObjectName("logView")
+        self.log_view.setReadOnly(True)
+        self.log_dock.setWidget(self.log_view)
+        self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.log_dock)
+        self.log_dock.hide()
+
+    def load_data(self, show_error=True):
+        try:
+            self.all_data = scan.load_database(DB_FILE)
+            return True
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            if show_error:
+                QMessageBox.critical(self, "无法读取数据", f"数据库读取失败：{exc}")
+            return False
+
+    def parse_numeric_filters(self):
+        def number(field, multiplier=1, as_float=False):
+            text = field.text().strip().replace(",", "")
+            if not text:
+                return float("inf") if as_float else 0
+            value = float(text) if as_float else int(text)
+            if value < 0:
+                raise ValueError
+            return value * multiplier
+
+        return NumericFilters(
+            max_price=number(self.price_input, as_float=True),
+            min_skill_points=number(self.skill_input, 10000),
+            min_insurance=number(self.insurance_input),
+            min_reset_points=number(self.reset_input, 10000),
+            min_free_points=number(self.free_input, 10000),
+        )
 
     def do_search(self):
         try:
-            max_p = float(self.price_entry.get()) if self.price_entry.get() else float('inf')
-            min_s = int(self.sp_entry.get()) * 10000 if self.sp_entry.get() else 0
-            min_r = int(self.reset_sp_entry.get()) * 10000 if self.reset_sp_entry.get() else 0
-            min_i = int(self.ins_entry.get()) if self.ins_entry.get() else 0
-            min_f = int(self.free_sp_entry.get()) * 10000 if self.free_sp_entry.get() else 0
-        except:
-            messagebox.showwarning("错误", "数值项请输入数字"); return
+            numeric = self.parse_numeric_filters()
+        except ValueError:
+            QMessageBox.warning(self, "输入有误", "数值条件必须是大于或等于 0 的数字。")
+            return
+        if not self.load_data(show_error=True):
+            return
 
-        for item in self.tree.get_children(): self.tree.delete(item)
-        self.filtered_data = {}
-        self.sort_states = {}
-        col_names = {"price": "价格", "sp": "总技能点", "ins": "保险点", "reset_sp": "洗点", "free_sp": "自由点"}
-        for c, name in col_names.items():
-            self.tree.heading(c, text=name)
-        self.load_data()
+        self.filtered_data, stats = filter_records(
+            self.all_data, numeric, self.filter_lists
+        )
+        self.populate_results()
+        self.result_badge.setText(f"{stats.matched} 条")
+        self.data_chip.setText(f"本地 {stats.total} · 在售 {stats.active}")
+        self.statusBar().showMessage(
+            f"已检索 {stats.active} 条在售数据，找到 {stats.matched} 条符合条件的记录"
+        )
+        if stats.invalid:
+            self.append_log(f"检索时跳过 {stats.invalid} 条格式异常记录", "warning")
 
-        for sn, acc in self.all_data.items():
-            assets = acc.get("精简资产数据", {})
-            basic_info = assets.get("人物", {}).get("基础信息", {})
-            price = acc.get("价格", 0)
+    def populate_results(self):
+        self.result_table.setSortingEnabled(False)
+        self.result_table.setRowCount(len(self.filtered_data))
+        for row, (sn, account) in enumerate(self.filtered_data.items()):
+            assets = account.get("精简资产数据", {})
+            basic = assets.get("人物", {}).get("基础信息", {})
+            currency = assets.get("货币", {})
+            price = float(account.get("价格", 0) or 0)
+            values = [
+                QTableWidgetItem(account.get("真实昵称") or "未命名角色"),
+                NumericItem(f"¥{price:,.0f}", price),
+                NumericItem(format_number(basic.get("技能点", 0)), safe_int(basic.get("技能点", 0))),
+                NumericItem(format_number(currency.get("保险点", 0)), safe_int(currency.get("保险点", 0))),
+                NumericItem(format_number(basic.get("洗点点数", 0)), safe_int(basic.get("洗点点数", 0))),
+                NumericItem(format_number(basic.get("自由技能点", 0)), safe_int(basic.get("自由技能点", 0))),
+                QTableWidgetItem(sn),
+            ]
+            values[0].setData(Qt.ItemDataRole.UserRole, sn)
+            for column, item in enumerate(values):
+                if 1 <= column <= 5:
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                self.result_table.setItem(row, column, item)
+        self.result_table.setSortingEnabled(True)
+        if self.result_table.rowCount():
+            self.result_table.selectRow(0)
 
-            # 技能/洗点/保险 解析 (还原 Version A)
-            sp = int(str(basic_info.get("技能点", "0")).replace(',', ''))
-            reset_sp = int(str(basic_info.get("洗点点数", "0")).replace(',', ''))
-            free_sp = int(str(basic_info.get("自由技能点", "0")).replace(',', ''))
-            ins = int(str(acc.get("精简资产数据", {}).get("货币", {}).get("保险点", "0")).replace(',', ''))
+    def show_selected_account(self):
+        row = self.result_table.currentRow()
+        if row < 0:
+            return
+        name_item = self.result_table.item(row, 0)
+        if not name_item:
+            return
+        sn = name_item.data(Qt.ItemDataRole.UserRole)
+        account = self.filtered_data.get(sn)
+        if account:
+            self.detail_panel.set_account(sn, account, self.filter_lists)
 
-            if price > max_p or sp < min_s or reset_sp < min_r or free_sp < min_f or ins < min_i: continue
+    def open_selected_account(self):
+        row = self.result_table.currentRow()
+        if row < 0:
+            return
+        sn = self.result_table.item(row, 0).data(Qt.ItemDataRole.UserRole)
+        url = self.filtered_data.get(sn, {}).get("藏宝阁链接")
+        if url:
+            webbrowser.open(url)
 
-            # 过滤逻辑 (关键词、植入体等)
-            if self.filter_lists["skill"]:
-                s_str = json.dumps(assets.get("技能", {}), ensure_ascii=False).lower()
-                if not all(k.lower() in s_str for k in self.filter_lists["skill"]): continue
+    def update_rule_summary(self, key):
+        values = self.filter_lists[key]
+        if key == "imp":
+            parts = [
+                f"{rule.get('name') or '任意'} / {rule.get('model')} / Lv{rule.get('lv')}"
+                for rule in values
+            ]
+        else:
+            parts = [str(value) for value in values]
+        full = " AND ".join(parts) if parts else "未设置"
+        self.rule_summaries[key].setText(compact_text(full, 27))
+        self.rule_summaries[key].setToolTip(full if parts else "")
 
-            if self.filter_lists["global"]:
-                a_str = json.dumps(acc, ensure_ascii=False).lower()
-                if not all(k.lower() in a_str for k in self.filter_lists["global"]): continue
+    def edit_keyword_rules(self, key, title, nanocore=False):
+        dialog = KeywordDialog(self, title, self.filter_lists[key], nanocore=nanocore)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.filter_lists[key] = dialog.values()
+            self.update_rule_summary(key)
 
-            if self.filter_lists["nanocore"]:
-                assets_section = assets.get("资产", {})
-                nano_str = json.dumps(assets_section, ensure_ascii=False).lower()
-                if not all(self._match_wildcard(k.lower(), nano_str) for k in self.filter_lists["nanocore"]): continue
+    def edit_skill_rules(self):
+        self.edit_keyword_rules("skill", "技能关键词")
 
-            if self.filter_lists["imp"]:
-                implants = assets.get("人物", {}).get("植入体", [])
-                match_all = True
-                for rule in self.filter_lists["imp"]:
-                    rule_met = False
-                    for imp in implants:
-                        lvl = int(imp.get("等级", 0))
-                        full_name = imp.get("名称", "")
-                        clean_name = re.sub(r'[\(（].*?[\)）]', '', full_name).strip().lower()
-                        if lvl >= rule['lv'] and (rule['name'].lower() in clean_name) and (
-                                rule['model'] == "全部" or rule['model'] in full_name):
-                            rule_met = True;
-                            break
-                    if not rule_met: match_all = False; break
-                if not match_all: continue
+    def edit_global_rules(self):
+        self.edit_keyword_rules("global", "全局包含")
 
-            self.filtered_data[sn] = acc
-            self.tree.insert("", tk.END, iid=sn, values=(
-                sn,
-                acc.get("真实昵称"),
-                f"¥{price}",
-                f"{sp:,}",
-                f"{ins:,}",
-                f"{reset_sp:,}",
-                f"{free_sp:,}"
-            ))
+    def edit_nanocore_rules(self):
+        self.edit_keyword_rules("nanocore", "纳米核心规则", nanocore=True)
 
-        self.status_var.set(f" 总量: {len(self.all_data)} | 符合当前要求: {len(self.filtered_data)}")
+    def edit_implant_rules(self):
+        dialog = ImplantRulesDialog(self, self.filter_lists["imp"])
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.filter_lists["imp"] = dialog.rules
+            self.update_rule_summary("imp")
 
-    def sort_treeview(self, col):
-        """点击列头排序：升序/降序切换"""
-        col_names = {"price": "价格", "sp": "总技能点", "ins": "保险点", "reset_sp": "洗点", "free_sp": "自由点"}
-        col_idx = {"price": 2, "sp": 3, "ins": 4, "reset_sp": 5, "free_sp": 6}[col]
-
-        # 获取所有行数据，解析数值
-        rows = []
-        for item in self.tree.get_children(""):
-            vals = self.tree.item(item, "values")
-            raw = vals[col_idx]
-            if col == "price":
-                num = float(raw.lstrip("¥").replace(",", ""))
-            else:
-                num = int(raw.replace(",", ""))
-            rows.append((num, item))
-
-        reverse = self.sort_states.get(col) == "asc"
-        rows.sort(key=lambda x: x[0], reverse=reverse)
-
-        # 重新排列
-        for i, (_, item) in enumerate(rows):
-            self.tree.move(item, "", i)
-
-        # 更新排序状态
-        new_state = "desc" if reverse else "asc"
-        self.sort_states = {c: "" for c in col_names}  # 清除其他列的状态
-        self.sort_states[col] = new_state
-
-        # 更新列头显示
-        arrow = " ▲" if new_state == "asc" else " ▼"
-        for c, name in col_names.items():
-            suffix = arrow if c == col else ""
-            self.tree.heading(c, text=name + suffix)
-
-    # ================= 爬虫与环境控制 =================
+    def reset_filters(self):
+        for field in (
+            self.price_input,
+            self.skill_input,
+            self.insurance_input,
+            self.reset_input,
+            self.free_input,
+        ):
+            field.clear()
+        self.filter_lists = {"skill": [], "global": [], "imp": [], "nanocore": []}
+        for key in self.filter_lists:
+            self.update_rule_summary(key)
+        self.do_search()
 
     def check_browser(self):
         try:
-            requests.get("http://localhost:9222/json", timeout=1)
-            messagebox.showinfo("就绪", "✅ Chrome 调试环境连接成功！")
-        except:
-            if messagebox.askyesno("未连接", "未检测到调试模式！\n请确认已安装Chrome\n是否立即启动Chrome？\n注：第一次启动时如果提示登录谷歌账号直接跳过"): self.launch_chrome()
+            response = requests.get("http://localhost:9222/json", timeout=2)
+            response.raise_for_status()
+            payload = response.json()
+            if not isinstance(payload, (list, dict)):
+                raise ValueError("调试端口返回内容无效")
+            self.browser_chip.setText("浏览器已连接")
+            self.statusBar().showMessage("Chrome 调试环境可用")
+            QMessageBox.information(self, "浏览器已就绪", "已连接 Chrome 调试环境，可以更新在售数据。")
+            return True
+        except (requests.RequestException, ValueError):
+            self.browser_chip.setText("浏览器未连接")
+            answer = QMessageBox.question(
+                self,
+                "浏览器未连接",
+                "没有检测到调试模式下的 Chrome。是否现在启动？\n\n启动后请在新窗口中完成藏宝阁登录。",
+            )
+            if answer == QMessageBox.StandardButton.Yes:
+                self.launch_chrome()
+            return False
 
     def launch_chrome(self):
-        path = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
-        if not os.path.exists(path): path = filedialog.askopenfilename(title="选择 Chrome.exe")
-        if path:
-            user_dir = os.path.abspath("./cbg_chrome_profile")
-            cmd = f'"{path}" --remote-debugging-port=9222 --user-data-dir="{user_dir}" https://evem.cbg.163.com'
-            subprocess.Popen(cmd, shell=True)
-
-    def start_crawl_task(self):
-        if not messagebox.askokcancel("确认", "请确认：\n1. 已完成藏宝阁账号登录\n2. Chrome浏览器窗口未关闭"): return
-        ans = simpledialog.askstring("输入拉取次数", "拉取次数 (0=无限):", initialvalue="0")
-        if ans is not None:
-            threading.Thread(target=self._crawl_worker, args=(int(ans),), daemon=True).start()
-
-    def _crawl_worker(self, max_s):
-        old_stdout = sys.stdout
-        sys.stdout = RedirectText(self.log_text)
-        try:
-            from playwright.sync_api import sync_playwright
-            with sync_playwright() as p:
-                browser = p.chromium.connect_over_cdp("http://localhost:9222")
-                page = browser.contexts[0].pages[0] if browser.contexts[0].pages else browser.contexts[0].new_page()
-                print("🌐 引导浏览器跳转至商品列表...")
-                page.goto("https://evem.cbg.163.com/cgi/mweb/pl", wait_until="domcontentloaded")
-                time.sleep(1)
-            scan.run_scan(max_s)
-            self.root.after(0, self._on_complete)
-        except Exception as e:
-            print(f"❌ 运行异常: {e}")
-        finally:
-            sys.stdout = old_stdout
-
-    def _on_complete(self):
-        messagebox.showinfo("成功", "爬取任务已结束！");
-        self.load_data();
-        self.do_search()
-
-    # ================= 辅助函数 =================
-
-    def edit_list(self, key):
-        if key == "nanocore":
-            dialog = NanocoreListEditDialog(self.root, self.filter_lists[key])
-        else:
-            dialog = SimpleListEditDialog(self.root, "配置关键字", self.filter_lists[key])
-        if dialog.result is not None:
-            self.filter_lists[key] = dialog.result
-            if key == "skill":
-                target = self.skill_show
-            elif key == "global":
-                target = self.global_show
-            else:
-                target = self.nanocore_show
-            self.update_entry(target, " AND ".join(dialog.result))
-
-    def edit_implants(self):
-        dialog = ImplantListEditDialog(self.root, self.filter_lists["imp"])
-        if dialog.result is not None:
-            self.filter_lists["imp"] = dialog.result
-            display = [f"{d['name']}(Lv{d['lv']})" for d in dialog.result]
-            self.update_entry(self.imp_show, " AND ".join(display))
-
-    def update_entry(self, widget, text):
-        widget.config(state=tk.NORMAL);
-        widget.delete(0, tk.END)
-        widget.insert(0, text if text else "(无限制)");
-        widget.config(state='readonly')
-
-    def reset_filters(self):
-        for e in [self.price_entry, self.sp_entry, self.ins_entry, self.reset_sp_entry]: e.delete(0, tk.END)
-        self.filter_lists = {"skill": [], "global": [], "imp": [], "nanocore": []}
-        for w in [self.skill_show, self.global_show, self.imp_show, self.nanocore_show]: self.update_entry(w, "")
-        self.do_search()
-
-    def on_select(self, event):
-        sel = self.tree.selection()
-        if not sel: return
-        acc = self.filtered_data[sel[0]]
-        self.detail_text.config(state=tk.NORMAL);
-        self.detail_text.delete("1.0", tk.END)
-        self.detail_text.insert(tk.END, json.dumps(acc, ensure_ascii=False, indent=4))
-        for k_list in [self.filter_lists["skill"], self.filter_lists["global"]]:
-            for kw in k_list: self.highlight(kw, "yellow")
-        for kw in self.filter_lists["nanocore"]:
-            if "*" in kw:
-                self._highlight_wildcard(kw, "lightgreen")
-            else:
-                self.highlight(kw, "lightgreen")
-        for rule in self.filter_lists["imp"]:
-            if rule['name']: self.highlight(rule['name'], "lightblue")
-        self.detail_text.mark_set(tk.INSERT, "1.0")
-        self._update_nav_label()
-        self.detail_text.config(state=tk.DISABLED)
-
-    def highlight(self, kw, color):
-        idx = "1.0"
-        while True:
-            idx = self.detail_text.search(kw, idx, nocase=True, stopindex=tk.END)
-            if not idx: break
-            end = f"{idx}+{len(kw)}c"
-            tag = f"hl_{kw}_{color}";
-            self.detail_text.tag_add(tag, idx, end)
-            self.detail_text.tag_config(tag, background=color);
-            idx = end
-
-    @staticmethod
-    def _match_wildcard(pattern, text):
-        """通配符匹配: * 匹配任意字符序列。元帅级* 匹配 元帅级碎星智能核心 等。"""
-        regex = re.escape(pattern).replace(r'\*', '.*')
-        return bool(re.search(regex, text))
-
-    def _highlight_wildcard(self, kw, color):
-        """高亮通配符关键字的实际匹配文本。*级*核心 → 只高亮 元帅级碎星智能核心 整体。"""
-        regex = re.escape(kw).replace(r'\*', '.*?')
-        full_text = self.detail_text.get("1.0", tk.END)
-        for m in re.finditer(regex, full_text, re.IGNORECASE):
-            matched = m.group()
-            if not matched.strip():
-                continue
-            start = self.detail_text.index(f"1.0 + {m.start()} chars")
-            end = self.detail_text.index(f"1.0 + {m.end()} chars")
-            tag = f"hl_{kw}_{color}"
-            self.detail_text.tag_add(tag, start, end)
-            self.detail_text.tag_config(tag, background=color)
-
-    def _collect_highlight_positions(self):
-        positions = []
-        for tag in self.detail_text.tag_names():
-            if tag.startswith("hl_"):
-                ranges = self.detail_text.tag_ranges(tag)
-                for i in range(0, len(ranges), 2):
-                    positions.append((str(ranges[i]), str(ranges[i+1]), tag))
-        positions.sort(key=lambda x: (int(x[0].split('.')[0]), int(x[0].split('.')[1])))
-        return positions
-
-    def _index_gt(self, a, b):
-        a_l, a_c = map(int, a.split('.'))
-        b_l, b_c = map(int, b.split('.'))
-        return (a_l, a_c) > (b_l, b_c)
-
-    def _update_nav_label(self):
-        positions = self._collect_highlight_positions()
-        if not positions:
-            self.hl_nav_label.config(text="无高亮关键字")
-        else:
-            self.hl_nav_label.config(text=f"共 {len(positions)} 处高亮，点击按钮跳转")
-
-    def goto_next_highlight(self):
-        positions = self._collect_highlight_positions()
-        if not positions:
-            self.hl_nav_label.config(text="无高亮关键字")
+        candidates = [
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            os.path.join(os.environ.get("LOCALAPPDATA", ""), "Google", "Chrome", "Application", "chrome.exe"),
+        ]
+        path = next((candidate for candidate in candidates if candidate and os.path.exists(candidate)), None)
+        if not path:
+            QMessageBox.warning(self, "未找到 Chrome", "请安装 Google Chrome 后重试。")
             return
-        current = self.detail_text.index(tk.INSERT)
-        for i, (start, end, tag) in enumerate(positions):
-            if self._index_gt(start, current):
-                self._jump_to_highlight(start, end, i, positions)
-                return
-        self._jump_to_highlight(positions[0][0], positions[0][1], 0, positions)
+        subprocess.Popen(
+            [
+                path,
+                "--remote-debugging-port=9222",
+                f"--user-data-dir={os.path.join(BASE_DIR, 'cbg_chrome_profile')}",
+                "https://evem.cbg.163.com",
+            ],
+            shell=False,
+        )
+        self.browser_chip.setText("浏览器启动中")
 
-    def goto_prev_highlight(self):
-        positions = self._collect_highlight_positions()
-        if not positions:
-            self.hl_nav_label.config(text="无高亮关键字")
+    def start_crawl(self):
+        if self.crawl_worker and self.crawl_worker.isRunning():
+            QMessageBox.information(self, "任务运行中", "当前更新任务尚未结束。")
             return
-        current = self.detail_text.index(tk.INSERT)
-        for i in range(len(positions) - 1, -1, -1):
-            start, end, tag = positions[i]
-            if self._index_gt(current, start):
-                self._jump_to_highlight(start, end, i, positions)
-                return
-        last = len(positions) - 1
-        self._jump_to_highlight(positions[last][0], positions[last][1], last, positions)
+        answer = QMessageBox.question(
+            self,
+            "更新在售数据",
+            "请确认已在调试浏览器中登录藏宝阁。\n\n完整扫描会刷新账号并标记下架记录。是否继续？",
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        max_scrolls, accepted = QInputDialog.getInt(
+            self,
+            "扫描深度",
+            "滚动次数（0 表示扫描至列表底部）：",
+            0,
+            0,
+            100000,
+        )
+        if not accepted:
+            return
 
-    def _jump_to_highlight(self, start, end, idx, positions):
-        self.detail_text.see(start)
-        self.detail_text.mark_set(tk.INSERT, start)
-        kw = self.detail_text.get(start, end)
-        self.hl_nav_label.config(text=f"「{kw}」 {idx+1}/{len(positions)}")
+        self.stop_event.clear()
+        self.update_button.setEnabled(False)
+        self.stop_button.setEnabled(True)
+        self.crawl_status.setText("正在更新在售数据…")
+        self.log_dock.show()
+        self.append_log("开始更新在售数据")
+        self.crawl_worker = CrawlWorker(max_scrolls, self.stop_event, self)
+        self.crawl_worker.log.connect(self.append_log)
+        self.crawl_worker.result_ready.connect(self.finish_crawl)
+        self.crawl_worker.start()
 
-    def on_double_click(self, event):
-        sel = self.tree.selection()
-        if sel:
-            link = self.filtered_data[sel[0]].get("藏宝阁链接")
-            if link: webbrowser.open(link)
+    def stop_crawl(self):
+        if self.crawl_worker and self.crawl_worker.isRunning():
+            self.stop_event.set()
+            self.stop_button.setEnabled(False)
+            self.crawl_status.setText("正在安全停止并保存当前批次…")
+            self.append_log("已请求停止任务", "warning")
+
+    def finish_crawl(self, result):
+        self.update_button.setEnabled(True)
+        self.stop_button.setEnabled(False)
+        if result.success:
+            self.load_data(show_error=True)
+            self.do_search()
+        if result.stopped:
+            self.crawl_status.setText("任务已停止，已完成批次已保存")
+            self.statusBar().showMessage("抓取任务已停止")
+        elif result.success:
+            summary = f"新增 {result.added}，刷新 {result.updated}，失败 {result.failed}"
+            self.crawl_status.setText(f"最近一次更新完成：{summary}")
+            self.append_log(f"更新完成：{summary}", "success")
+            QMessageBox.information(self, "更新完成", summary)
+        else:
+            self.crawl_status.setText("更新失败，请查看运行日志")
+            QMessageBox.critical(self, "更新失败", result.message or "抓取任务未完成。")
+
+    def append_log(self, message, level=""):
+        message = str(message).strip()
+        if not message:
+            return
+        color = {
+            "error": "#F3A7A7",
+            "warning": "#E8C27C",
+            "success": "#8BCBAD",
+        }.get(level, "#D9E4E8")
+        line = f"{time.strftime('%H:%M:%S')}  {message}"
+        self.log_lines.append(line)
+        self.log_view.append(
+            f'<span style="color:#7F959F">{time.strftime("%H:%M:%S")}</span>'
+            f'&nbsp;&nbsp;<span style="color:{color}">{html.escape(message)}</span>'
+        )
+
+    def toggle_log(self):
+        self.log_dock.setVisible(not self.log_dock.isVisible())
 
     def check_for_updates(self):
-        def _check():
-            latest_ver = self._fetch_remote_version()
-            if latest_ver and self._version_gt(latest_ver, CURRENT_VERSION):
-                self.root.after(0, self._prompt_update, latest_ver)
-        threading.Thread(target=_check, daemon=True).start()
+        def worker():
+            latest = self.fetch_remote_version()
+            if latest and version_gt(latest, CURRENT_VERSION):
+                self.update_found.emit(latest)
+
+        threading.Thread(target=worker, daemon=True).start()
 
     @staticmethod
-    def _parse_version(v):
-        """Parse '2.1.0' or 'v2.1.0' into comparable tuple (2, 1, 0)."""
-        v = v.strip().lstrip("vV")
-        parts = []
-        for x in v.split("."):
-            # Take leading digits only (handle '2.1.0-beta' → 2,1,0)
-            digits = "".join(c for c in x if c.isdigit())
-            if digits:
-                parts.append(int(digits))
-            else:
-                break
-        return tuple(parts) if parts else (0,)
-
-    @classmethod
-    def _version_gt(cls, a, b):
-        return cls._parse_version(a) > cls._parse_version(b)
-
-    def _fetch_remote_version(self):
-        # Try git ls-remote --tags first
+    def fetch_remote_version():
         try:
             result = subprocess.run(
                 ["git", "ls-remote", "--tags", f"https://github.com/{GITHUB_REPO}.git"],
-                capture_output=True, text=True, timeout=10,
-                creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+                capture_output=True,
+                text=True,
+                timeout=10,
+                creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
             )
-            if result.returncode == 0 and result.stdout:
-                best_tag, best_ver = None, None
+            best_tag = None
+            best_version = None
+            if result.returncode == 0:
                 for line in result.stdout.splitlines():
-                    if "\t" not in line:
+                    if "\trefs/tags/" not in line:
                         continue
-                    tag_ref = line.split("\t")[1]
-                    if not tag_ref.startswith("refs/tags/"):
+                    tag = line.split("\trefs/tags/", 1)[1]
+                    if tag.endswith("^{}"):
                         continue
-                    tag_name = tag_ref.replace("refs/tags/", "")
-                    if tag_name.endswith("^{}"):
-                        continue
-                    try:
-                        ver = self._parse_version(tag_name)
-                        if best_ver is None or ver > best_ver:
-                            best_tag, best_ver = tag_name, ver
-                    except Exception:
-                        continue
-                if best_tag:
-                    return best_tag
-        except Exception:
+                    parsed = parse_version(tag)
+                    if parsed and (best_version is None or parsed > best_version):
+                        best_tag, best_version = tag, parsed
+            if best_tag:
+                return best_tag
+        except (OSError, subprocess.SubprocessError):
             pass
-        # Fallback to GitHub Releases API
         try:
-            resp = requests.get(
+            response = requests.get(
                 f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest",
-                headers={"User-Agent": "EVECBG-SearchPlus", "Accept": "application/vnd.github+json"},
-                timeout=8
+                headers={"User-Agent": "EVECBG-SearchPlus"},
+                timeout=8,
             )
-            if resp.status_code == 200:
-                tag = resp.json().get("tag_name", "")
-                if tag:
-                    return tag
-        except Exception:
+            if response.status_code == 200:
+                return response.json().get("tag_name")
+        except (requests.RequestException, ValueError):
             pass
         return None
 
-    def _prompt_update(self, latest_version):
-        if messagebox.askyesno("发现新版本",
-                f"检测到 GitHub 上有更新的版本！\n"
-                f"当前版本: v{CURRENT_VERSION}\n"
-                f"最新版本: {latest_version}\n\n"
-                f"是否前往 GitHub 下载最新版本？"):
+    def prompt_update(self, latest):
+        answer = QMessageBox.question(
+            self,
+            "发现新版本",
+            f"当前版本：v{CURRENT_VERSION}\n最新版本：{latest}\n\n是否前往 GitHub？",
+        )
+        if answer == QMessageBox.StandardButton.Yes:
             webbrowser.open(GITHUB_PAGE)
+
+    def closeEvent(self, event):
+        self.stop_event.set()
+        if self.crawl_worker and self.crawl_worker.isRunning():
+            self.crawl_worker.wait(3500)
+        event.accept()
+
+
+def main():
+    app = QApplication(sys.argv)
+    app.setApplicationName("EVE藏宝阁检索工具 V3.0 by SakikoTogawa0124")
+    app.setStyle("Fusion")
+    app.setStyleSheet(APP_STYLE)
+    window = EveSearchApp()
+    window.show()
+    return app.exec()
 
 
 if __name__ == "__main__":
-    root = tk.Tk()
-    ttk.Style().theme_use("clam")
-    EveSearchApp(root)
-    root.mainloop()
+    raise SystemExit(main())

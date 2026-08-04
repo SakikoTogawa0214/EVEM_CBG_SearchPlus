@@ -1,16 +1,97 @@
 import time
 import json
 import os
+import sys
+import tempfile
 import requests
 import re
-from playwright.sync_api import sync_playwright
+from dataclasses import dataclass
 
 # --- 配置区 ---
-DB_FILE = "eve_full_data.json"
+if getattr(sys, "frozen", False):
+    BASE_DIR = os.path.dirname(sys.executable)
+else:
+    BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+DB_FILE = os.path.join(BASE_DIR, "eve_full_data.json")
 DETAIL_API_PATH = "get_equip_detail"
-MAX_SCROLLS = 0  # 0: 无限滚动直到到底。 >0: 最大滚动次数限制 (例如设为 10 就是最多滚 10 次)
-MAX_SCROLLS_N = 0
 MAX_IDLE_SCROLLS = 3  # 连续几次没有扫到新号就判定为到底并停止
+DETAIL_PAGE_ATTEMPTS = 3
+DETAIL_BODY_RETRIES = 2
+
+
+@dataclass
+class ScanResult:
+    success: bool
+    stopped: bool = False
+    discovered: int = 0
+    processed: int = 0
+    added: int = 0
+    updated: int = 0
+    failed: int = 0
+    reached_end: bool = False
+    message: str = ""
+
+
+def read_response_json(response, request_context, retries=DETAIL_BODY_RETRIES, wait=time.sleep):
+    """读取浏览器响应；CDP 正文已释放时，用同一登录会话重放原请求。"""
+    try:
+        return response.json(), False
+    except Exception as exc:
+        original_error = exc
+        last_error = exc
+
+    for attempt in range(1, retries + 1):
+        api_response = None
+        try:
+            api_response = request_context.fetch(response.request, timeout=10000)
+            if not api_response.ok:
+                raise RuntimeError(f"HTTP {api_response.status}")
+            return api_response.json(), True
+        except Exception as exc:
+            last_error = exc
+        finally:
+            if api_response is not None:
+                try:
+                    api_response.dispose()
+                except Exception:
+                    pass
+
+        if attempt < retries:
+            wait(0.4 * attempt)
+
+    raise RuntimeError(
+        f"详情响应正文不可用，会话重试 {retries} 次仍失败：{last_error}"
+    ) from original_error
+
+
+def load_database(db_file=DB_FILE):
+    """读取数据库；损坏时明确抛错，避免把坏文件误当成空库。"""
+    if not os.path.exists(db_file) or os.path.getsize(db_file) == 0:
+        return {}
+    with open(db_file, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    if not isinstance(data, dict):
+        raise ValueError("数据库根节点必须是对象")
+    return data
+
+
+def save_database_atomic(data, db_file=DB_FILE):
+    """先写临时文件再原子替换，避免中断时留下半份 JSON。"""
+    target = os.path.abspath(db_file)
+    directory = os.path.dirname(target)
+    os.makedirs(directory, exist_ok=True)
+    fd, temp_path = tempfile.mkstemp(prefix=".eve_full_data_", suffix=".tmp", dir=directory)
+    os.close(fd)
+    try:
+        with open(temp_path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=4)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temp_path, target)
+    finally:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
 
 
 def clean_html(html_str):
@@ -127,10 +208,10 @@ def fetch_static_assets(game_ordersn):
                             text = tag.get("content", "")
 
                             # 提取数字的通用正则
-                            num_match = re.search(r'\d+', text)
+                            num_match = re.search(r'[\d,]+', text)
                             if not num_match:
                                 continue
-                            val = num_match.group()
+                            val = num_match.group().replace(',', '')
 
                             if "技能总数" in text:
                                 clean_data["人物"]["基础信息"]["技能点"] = val
@@ -163,12 +244,13 @@ def fetch_static_assets(game_ordersn):
                                         for sk in pop.get("contents", []):
                                             if sk.get("value") and sk.get("value") != "无":
                                                 sks.append(sk.get("value"))
-                                if sks: clean_data["技能"][g_name] = sks
-                            except:
+                                if sks:
+                                    clean_data["技能"][g_name] = sks
+                            except (KeyError, IndexError, TypeError):
                                 continue
 
             # ================= 解析【货币】页签 =================
-            elif t_name == "货币" or (t_name == "资产" and not clean_data["货币"]):
+            elif t_name == "货币":
                 for content in tab.get("contents", []):
                     if content.get("type") == "kv-list":
                         for kv in content.get("contents", []):
@@ -183,6 +265,13 @@ def fetch_static_assets(game_ordersn):
             # ================= 解析【资产】页签 =================
             elif t_name == "资产":
                 for content in tab.get("contents", []):
+                    # 兼容旧结构：部分页面把货币 kv-list 放在资产页签中。
+                    if content.get("type") == "kv-list" and not clean_data["货币"]:
+                        for kv in content.get("contents", []):
+                            lbl = kv.get("label", kv.get("lable", ""))
+                            if lbl:
+                                clean_data["货币"][lbl] = kv.get("value")
+
                     if content.get("type") == "tabs":
                         for sub_tab in content.get("contents", []):
                             sub_n = sub_tab.get("tab_name", "未知类别")
@@ -198,7 +287,9 @@ def fetch_static_assets(game_ordersn):
 
                             # 2. 处理纳米核心 (放在资产平级)
                             elif sub_n == "纳米核心":
-                                clean_data["资产"].setdefault(sub_n, {"当前装配": "无", "属性": {}})
+                                clean_data["资产"].setdefault(
+                                    sub_n, {"当前装配": "无", "属性": {}, "库存": {}}
+                                )
                                 parse_nanocore(sub_tab.get("contents", []), clean_data["资产"][sub_n])
 
                             # 3. 处理仓库、装配及其他
@@ -248,172 +339,241 @@ def fetch_static_assets(game_ordersn):
         return None
 
 
-def run_scan(max_scrolls_param=0):
-    # ==========================================
-    # 1. 启动时的控制台交互
-    # ==========================================
-    global MAX_SCROLLS_N
-    MAX_SCROLLS_N = max_scrolls_param
-    print("=" * 45)
-    print("🚀 欢迎使用 EVE 藏宝阁数据抓取系统 🚀")
-    print("=" * 45)
+def run_scan(max_scrolls_param=0, db_file=None, logger=print, stop_event=None):
+    """扫描列表并刷新本地库，返回可供 GUI 判断的真实执行结果。"""
+    db_file = os.path.abspath(db_file or DB_FILE)
+
+    def emit(message):
+        logger(str(message))
+
+    def stopped():
+        return bool(stop_event and stop_event.is_set())
+
+    def interruptible_wait(seconds):
+        if stop_event:
+            return stop_event.wait(seconds)
+        time.sleep(seconds)
+        return False
 
     try:
-        global MAX_SCROLLS
-        MAX_SCROLLS = int(MAX_SCROLLS_N) if MAX_SCROLLS_N else 0
-    except ValueError:
-        print("⚠️ 输入包含非数字，自动切换为默认的 [无限探底模式] (0)。")
-        MAX_SCROLLS = 0
+        max_scrolls = int(max_scrolls_param)
+        if max_scrolls < 0:
+            raise ValueError
+    except (TypeError, ValueError):
+        return ScanResult(False, message="拉取次数必须是大于或等于 0 的整数")
 
-    MAX_IDLE_SCROLLS = 3  # 连续未扫到新号的判定阈值
+    try:
+        character_db = load_database(db_file)
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        message = f"数据库读取失败：{exc}"
+        emit(message)
+        return ScanResult(False, message=message)
 
-    if MAX_SCROLLS == 0:
-        print("💡 当前模式：[无限探底]，直到连续 3 次没扫到新账号才会停止。")
-    else:
-        print(f"💡 当前模式：[固定深度]，最多只滚动 {MAX_SCROLLS} 次。")
-    print("-" * 45)
+    emit("开始连接 Chrome 调试环境")
+    emit("模式：无限扫描至列表底部" if max_scrolls == 0 else f"模式：最多滚动 {max_scrolls} 次")
 
-    # ==========================================
-    # 2. 读取本地数据库
-    # ==========================================
-    if os.path.exists(DB_FILE) and os.path.getsize(DB_FILE) > 0:
-        with open(DB_FILE, "r", encoding="utf-8") as f:
-            character_db = json.load(f)
-    else:
-        character_db = {}
+    session_seen_sns = set()
+    pending_sns = []
+    processed = added = updated = failed = 0
+    reached_end = False
+    list_page = detail_page = None
+    listener_attached = False
 
-    with sync_playwright() as p:
-        try:
-            browser = p.chromium.connect_over_cdp("http://localhost:9222")
+    try:
+        # Playwright 体积较大，只在真正更新数据时加载，避免拖慢 GUI 首屏。
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.connect_over_cdp("http://localhost:9222")
+            if not browser.contexts:
+                raise RuntimeError("Chrome 中没有可用的浏览器上下文")
             context = browser.contexts[0]
-
-            list_page = next((p for p in context.pages if "cbg.163.com" in p.url), None)
+            list_page = next((page for page in context.pages if "/cgi/mweb/pl" in page.url), None)
             if not list_page:
-                print("❌ 错误：请在浏览器中打开藏宝阁页面。")
-                return
+                return ScanResult(False, message="请先在调试浏览器中打开藏宝阁商品列表")
 
-            print("📄 正在开启独立的数据抓取副核...")
             detail_page = context.new_page()
 
-            session_seen_sns = set()  # 记录本次运行中网页真实请求到的所有账号
-            pending_sns = []  # 记录等待去采集详情的全新账号
+            def load_detail_json(sn):
+                last_error = None
+                detail_url = f"https://evem.cbg.163.com/cgi/mweb/equip/1/{sn}"
 
-            def on_list(res):
-                if ("recommend.py" in res.url or "search.py" in res.url) and res.status == 200:
+                for attempt in range(1, DETAIL_PAGE_ATTEMPTS + 1):
                     try:
-                        items = res.json().get("result", [])
-                        for i in items:
-                            sn = i.get("game_ordersn")
-                            if sn:
-                                session_seen_sns.add(sn)
-                                if sn not in character_db and sn not in pending_sns:
-                                    pending_sns.append(sn)
-                    except:
-                        pass
+                        with detail_page.expect_response(
+                            lambda response: DETAIL_API_PATH in response.url and response.status == 200,
+                            timeout=10000,
+                        ) as response_info:
+                            detail_page.goto(detail_url, wait_until="domcontentloaded")
+
+                        payload, recovered = read_response_json(
+                            response_info.value,
+                            context.request,
+                            wait=interruptible_wait,
+                        )
+                        if recovered:
+                            emit(f"响应正文已通过登录会话自动恢复 · {sn}")
+                        return payload
+                    except Exception as exc:
+                        last_error = exc
+                        if stopped():
+                            raise RuntimeError("任务已停止") from exc
+                        if attempt < DETAIL_PAGE_ATTEMPTS:
+                            emit(
+                                f"详情读取异常，正在重试 {attempt + 1}/{DETAIL_PAGE_ATTEMPTS}"
+                                f" · {sn} · {exc}"
+                            )
+                            if interruptible_wait(0.8 * attempt):
+                                raise RuntimeError("任务已停止") from exc
+
+                raise RuntimeError(
+                    f"详情读取已重试 {DETAIL_PAGE_ATTEMPTS} 次：{last_error}"
+                ) from last_error
+
+            def on_list(response):
+                if not (("recommend.py" in response.url or "search.py" in response.url) and response.status == 200):
+                    return
+                try:
+                    payload = response.json()
+                    items = payload.get("result", [])
+                    if isinstance(items, dict):
+                        items = next((items.get(k) for k in ("equip_list", "items", "list") if isinstance(items.get(k), list)), [])
+                    for item in items if isinstance(items, list) else []:
+                        sn = item.get("game_ordersn")
+                        if sn and sn not in session_seen_sns:
+                            session_seen_sns.add(sn)
+                            pending_sns.append(sn)
+                except (ValueError, TypeError, AttributeError):
+                    return
 
             list_page.on("response", on_list)
-            print("🚀 系统初始化完毕，开始智能扫描...")
-
+            listener_attached = True
+            emit("已连接，正在读取商品列表")
             list_page.reload(wait_until="networkidle")
-            time.sleep(2)
+            if interruptible_wait(2):
+                return ScanResult(True, stopped=True, message="任务已停止")
 
-            # ==========================================
-            # 3. 边滚边抓主循环
-            # ==========================================
             scroll_count = 0
             idle_count = 0
 
-            while True:
-                if MAX_SCROLLS > 0 and scroll_count >= MAX_SCROLLS:
-                    print(f"\n⏹️ 达到你设定的最大滚动次数 ({MAX_SCROLLS})，终止探测。")
+            while not stopped():
+                if max_scrolls > 0 and scroll_count >= max_scrolls:
+                    emit(f"已达到设定的 {max_scrolls} 次滚动")
                     break
 
                 scroll_count += 1
-                if MAX_SCROLLS > 0:
-                    print(f"\n--- 滚动扫描层级: {scroll_count}/{MAX_SCROLLS} ---")
-                else:
-                    print(f"\n--- 滚动扫描层级: {scroll_count} (无限探底中...) ---")
-
-                # 记录滑动前的探测总数
                 start_seen_count = len(session_seen_sns)
-
-                # 触发页面滚动
                 list_page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
-                time.sleep(3.0)
+                if interruptible_wait(3):
+                    break
 
-                # 记录滑动后的探测总数
                 end_seen_count = len(session_seen_sns)
-
-
                 current_batch = pending_sns[:]
                 pending_sns.clear()
 
-
-                if end_seen_count > start_seen_count or len(current_batch) > 0:
-                    idle_count = 0  # 闲置计数器清零
-                    print(f"   ✅ 网页维持活跃加载状态，当前已累计嗅探: {end_seen_count} 个")
-
-                    if len(current_batch) > 0:
-                        print(f"   ⏳ 过滤掉已存老号，开始并行采集 {len(current_batch)} 个新号详情...")
-                        for idx, sn in enumerate(current_batch):
-                            print(f"   🔍 [{idx + 1}/{len(current_batch)}] 采集: {sn}...", end="", flush=True)
-                            try:
-                                with detail_page.expect_response(lambda r: DETAIL_API_PATH in r.url and r.status == 200,
-                                                                 timeout=10000) as resp:
-                                    detail_page.goto(f"https://evem.cbg.163.com/cgi/mweb/equip/1/{sn}",
-                                                     wait_until="domcontentloaded")
-                                    api_json = resp.value.json()
-
-                                    if api_json.get("status") == 1:
-                                        equip = api_json["equip"]
-
-
-                                        data = {
-                                            "真实昵称": equip.get("equip_name"),
-                                            "价格": float(equip.get("price", 0)) / 100,
-                                            "AUR": "0", "PLEX": "0", "服务器": equip.get("server_name"),
-                                            "藏宝阁链接": f"https://evem.cbg.163.com/cgi/mweb/equip/1/{sn}",
-                                            "抓取时间": time.strftime("%Y-%m-%d %H:%M:%S")
-                                        }
-
-                                        for attr in equip.get("other_info", {}).get("basic_attrs", []):
-                                            if attr[0] == "AUR": data["AUR"] = attr[1]
-                                            if attr[0] == "PLEX": data["PLEX"] = attr[1]
-
-                                        full_assets = fetch_static_assets(sn)
-                                        if full_assets: data.update(full_assets)
-
-                                        character_db[sn] = data
-                                        with open(DB_FILE, "w", encoding="utf-8") as f:
-                                            json.dump(character_db, f, ensure_ascii=False, indent=4)
-                                        print(f" -> ✅ [{data['真实昵称']}] 存盘成功")
-                                    else:
-                                        print(" -> 🟡 接口异常")
-                            except Exception as e:
-                                print(f" -> ❌ 抓取失败 (超时或报错)")
-
-                            time.sleep(1.0)
-                    else:
-                        print(f"   ⏩ 本轮刷出的数据全是本地已有的老号，跳过详情采集，继续加速下探...")
+                if end_seen_count > start_seen_count or current_batch:
+                    idle_count = 0
+                    emit(f"第 {scroll_count} 轮：累计发现 {end_seen_count} 个账号，本轮刷新 {len(current_batch)} 个")
                 else:
                     idle_count += 1
-                    print(f"   ⚠️ 第 {idle_count} 次未刷出新列表，页面可能已到底部...")
+                    emit(f"第 {scroll_count} 轮：没有发现新条目（{idle_count}/{MAX_IDLE_SCROLLS}）")
 
-                # 智能刹车判断
+                batch_changed = False
+                for index, sn in enumerate(current_batch, start=1):
+                    if stopped():
+                        break
+                    emit(f"读取详情 {index}/{len(current_batch)} · {sn}")
+                    try:
+                        api_json = load_detail_json(sn)
+                        if api_json.get("status") != 1 or not isinstance(api_json.get("equip"), dict):
+                            raise RuntimeError("详情接口返回异常")
+
+                        equip = api_json["equip"]
+                        old_record = character_db.get(sn, {})
+                        record = dict(old_record)
+                        record.update({
+                            "真实昵称": equip.get("equip_name"),
+                            "价格": float(equip.get("price", 0)) / 100,
+                            "AUR": "0",
+                            "PLEX": "0",
+                            "服务器": equip.get("server_name"),
+                            "藏宝阁链接": f"https://evem.cbg.163.com/cgi/mweb/equip/1/{sn}",
+                            "抓取时间": time.strftime("%Y-%m-%d %H:%M:%S"),
+                            "在售状态": "在售",
+                        })
+                        for attr in equip.get("other_info", {}).get("basic_attrs", []):
+                            if isinstance(attr, (list, tuple)) and len(attr) >= 2:
+                                if attr[0] == "AUR":
+                                    record["AUR"] = attr[1]
+                                elif attr[0] == "PLEX":
+                                    record["PLEX"] = attr[1]
+
+                        full_assets = fetch_static_assets(sn)
+                        if full_assets:
+                            record.update(full_assets)
+                        elif "精简资产数据" not in old_record:
+                            raise RuntimeError("资产数据暂时不可用，已保留到下次重试")
+                        else:
+                            emit("资产接口暂时不可用，已保留该账号上次的资产数据")
+
+                        is_new = sn not in character_db
+                        character_db[sn] = record
+                        processed += 1
+                        added += int(is_new)
+                        updated += int(not is_new)
+                        batch_changed = True
+                    except Exception as exc:
+                        failed += 1
+                        emit(f"读取失败：{sn} · {exc}")
+
+                    if interruptible_wait(0.35):
+                        break
+
+                if batch_changed:
+                    save_database_atomic(character_db, db_file)
+
                 if idle_count >= MAX_IDLE_SCROLLS:
-                    print(f"\n🛑 连续 {MAX_IDLE_SCROLLS} 次滚动都没有任何数据响应，判定已彻底爬完该列表，安全刹车！")
+                    reached_end = True
+                    emit("已到达列表底部")
                     break
 
-            list_page.remove_listener("response", on_list)
-            print("\n正在安全关闭连接...")
-            detail_page.close()
-            context.close()
-            browser.close()
+            if reached_end and session_seen_sns:
+                state_changed = False
+                for sn, record in character_db.items():
+                    desired = "在售" if sn in session_seen_sns else "已下架"
+                    if record.get("在售状态") != desired:
+                        record["在售状态"] = desired
+                        state_changed = True
+                if state_changed:
+                    save_database_atomic(character_db, db_file)
 
-        except Exception as e:
-            print(f"🔴 全局运行错误: {e}")
+    except Exception as exc:
+        message = f"抓取任务失败：{exc}"
+        emit(message)
+        return ScanResult(
+            False, stopped=stopped(), discovered=len(session_seen_sns), processed=processed,
+            added=added, updated=updated, failed=failed, reached_end=reached_end, message=message,
+        )
+    finally:
+        if list_page and listener_attached:
+            try:
+                list_page.remove_listener("response", on_list)
+            except Exception:
+                pass
+        if detail_page:
+            try:
+                detail_page.close()
+            except Exception:
+                pass
+        # 不关闭 context/browser：它们属于用户已经登录的 Chrome。
 
-    print(f"\n✨ 任务结束。目前本地库总账号数: {len(character_db)}")
+    was_stopped = stopped()
+    message = "任务已停止" if was_stopped else "抓取完成"
+    emit(f"{message}：新增 {added}，更新 {updated}，失败 {failed}")
+    return ScanResult(
+        True, stopped=was_stopped, discovered=len(session_seen_sns), processed=processed,
+        added=added, updated=updated, failed=failed, reached_end=reached_end, message=message,
+    )
 
 if __name__ == "__main__":
     run_scan(0)

@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.py[cod]
+.idea/
+.proxyai/
+build/
+dist/EVEM_CBG_SearchPlus/
+dist/installer/
+dist/*.zip
+eve_full_data.json
+cbg_chrome_profile/
+.eve_full_data_*.tmp
