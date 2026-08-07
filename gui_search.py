@@ -66,7 +66,7 @@ else:
     BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 DB_FILE = os.path.join(BASE_DIR, "eve_full_data.json")
-CURRENT_VERSION = "3.0.0"
+CURRENT_VERSION = "3.0.1"
 GITHUB_REPO = "SakikoTogawa0214/EVEM_CBG_SearchPlus"
 GITHUB_PAGE = f"https://github.com/{GITHUB_REPO}"
 
@@ -747,6 +747,27 @@ class CharacterDetailWidget(QFrame):
         self._populate_implants_and_cores(assets, filters)
         self._populate_assets(assets.get("资产", {}))
 
+    def clear_account(self):
+        self.account = None
+        self.filters = {}
+        self.name_label.setText("未选择角色")
+        self.id_label.setText("当前检索没有可显示的角色")
+        self.open_button.setVisible(False)
+        for metric in self.metrics.values():
+            metric.set_value(None)
+
+        clear_layout(self.overview_layout)
+        hint = QLabel("调整筛选条件后重新检索")
+        hint.setProperty("muted", True)
+        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.overview_layout.addWidget(hint)
+        self.overview_layout.addStretch()
+        self.skills_tree.clear()
+        self.implant_table.setRowCount(0)
+        self.core_list.clear()
+        self.assets_tree.clear()
+        self.tabs.setCurrentIndex(0)
+
     def _detail_section(self, title, mapping):
         section = QFrame()
         section.setProperty("detailSection", True)
@@ -936,7 +957,7 @@ class EveSearchApp(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("EVE藏宝阁检索工具 V3.0 by SakikoTogawa0124")
+        self.setWindowTitle("EVE藏宝阁检索工具 V3.0.1 by SakikoTogawa0214")
         self.resize(1520, 930)
         self.setMinimumSize(1180, 760)
 
@@ -996,7 +1017,7 @@ class EveSearchApp(QMainWindow):
         title_box.setSpacing(2)
         title = QLabel("EVE藏宝阁检索工具")
         title.setObjectName("appTitle")
-        subtitle = QLabel("by SakikoTogawa0124")
+        subtitle = QLabel("by SakikoTogawa0214")
         subtitle.setObjectName("appSubtitle")
         title_box.addWidget(title)
         title_box.addWidget(subtitle)
@@ -1229,30 +1250,44 @@ class EveSearchApp(QMainWindow):
             self.append_log(f"检索时跳过 {stats.invalid} 条格式异常记录", "warning")
 
     def populate_results(self):
-        self.result_table.setSortingEnabled(False)
-        self.result_table.setRowCount(len(self.filtered_data))
-        for row, (sn, account) in enumerate(self.filtered_data.items()):
-            assets = account.get("精简资产数据", {})
-            basic = assets.get("人物", {}).get("基础信息", {})
-            currency = assets.get("货币", {})
-            price = float(account.get("价格", 0) or 0)
-            values = [
-                QTableWidgetItem(account.get("真实昵称") or "未命名角色"),
-                NumericItem(f"¥{price:,.0f}", price),
-                NumericItem(format_number(basic.get("技能点", 0)), safe_int(basic.get("技能点", 0))),
-                NumericItem(format_number(currency.get("保险点", 0)), safe_int(currency.get("保险点", 0))),
-                NumericItem(format_number(basic.get("洗点点数", 0)), safe_int(basic.get("洗点点数", 0))),
-                NumericItem(format_number(basic.get("自由技能点", 0)), safe_int(basic.get("自由技能点", 0))),
-                QTableWidgetItem(sn),
-            ]
-            values[0].setData(Qt.ItemDataRole.UserRole, sn)
-            for column, item in enumerate(values):
-                if 1 <= column <= 5:
-                    item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-                self.result_table.setItem(row, column, item)
-        self.result_table.setSortingEnabled(True)
+        self.result_table.blockSignals(True)
+        try:
+            # 清除旧检索留下的当前行；否则新结果也只有第 0 行时不会触发选中事件。
+            self.result_table.setSortingEnabled(False)
+            self.result_table.clearSelection()
+            self.result_table.setCurrentCell(-1, -1)
+            self.result_table.clearContents()
+            self.result_table.setRowCount(len(self.filtered_data))
+            for row, (sn, account) in enumerate(self.filtered_data.items()):
+                assets = account.get("精简资产数据", {})
+                basic = assets.get("人物", {}).get("基础信息", {})
+                currency = assets.get("货币", {})
+                price = float(account.get("价格", 0) or 0)
+                values = [
+                    QTableWidgetItem(account.get("真实昵称") or "未命名角色"),
+                    NumericItem(f"¥{price:,.0f}", price),
+                    NumericItem(format_number(basic.get("技能点", 0)), safe_int(basic.get("技能点", 0))),
+                    NumericItem(format_number(currency.get("保险点", 0)), safe_int(currency.get("保险点", 0))),
+                    NumericItem(format_number(basic.get("洗点点数", 0)), safe_int(basic.get("洗点点数", 0))),
+                    NumericItem(format_number(basic.get("自由技能点", 0)), safe_int(basic.get("自由技能点", 0))),
+                    QTableWidgetItem(sn),
+                ]
+                values[0].setData(Qt.ItemDataRole.UserRole, sn)
+                for column, item in enumerate(values):
+                    if 1 <= column <= 5:
+                        item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                    self.result_table.setItem(row, column, item)
+            self.result_table.setSortingEnabled(True)
+            if self.result_table.rowCount():
+                self.result_table.setCurrentCell(0, 0)
+                self.result_table.selectRow(0)
+        finally:
+            self.result_table.blockSignals(False)
+
         if self.result_table.rowCount():
-            self.result_table.selectRow(0)
+            self.show_selected_account()
+        else:
+            self.detail_panel.clear_account()
 
     def show_selected_account(self):
         row = self.result_table.currentRow()
@@ -1507,7 +1542,7 @@ class EveSearchApp(QMainWindow):
 
 def main():
     app = QApplication(sys.argv)
-    app.setApplicationName("EVE藏宝阁检索工具 V3.0 by SakikoTogawa0124")
+    app.setApplicationName("EVE藏宝阁检索工具 V3.0.1 by SakikoTogawa0214")
     app.setStyle("Fusion")
     app.setStyleSheet(APP_STYLE)
     window = EveSearchApp()

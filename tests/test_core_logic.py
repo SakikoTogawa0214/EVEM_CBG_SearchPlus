@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import gui_search
 import scan
+from PySide6.QtWidgets import QApplication
 from search_logic import NumericFilters, filter_records
 
 
@@ -262,6 +263,59 @@ class ResponseRecoveryTests(unittest.TestCase):
         self.assertEqual(waits, [0.4])
         self.assertTrue(first.disposed)
         self.assertTrue(second.disposed)
+
+
+class GuiSelectionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.qt_app = QApplication.instance() or QApplication([])
+
+    @staticmethod
+    def account(name):
+        return {
+            "真实昵称": name,
+            "价格": 100,
+            "服务器": "征程",
+            "在售状态": "在售",
+            "精简资产数据": {
+                "人物": {"基础信息": {}, "植入体": []},
+                "技能": {},
+                "货币": {},
+                "资产": {},
+            },
+        }
+
+    def test_single_new_result_replaces_previous_row_zero_detail(self):
+        def load_empty(window, show_error=True):
+            window.all_data = {}
+            return True
+
+        with (
+            patch.object(gui_search.EveSearchApp, "load_data", load_empty),
+            patch.object(gui_search.EveSearchApp, "check_for_updates", lambda _window: None),
+        ):
+            window = gui_search.EveSearchApp()
+
+        try:
+            old_account = self.account("旧账号")
+            new_account = self.account("新账号")
+
+            window.filtered_data = {"OLD": old_account}
+            window.populate_results()
+            self.assertIs(window.detail_panel.account, old_account)
+
+            window.filtered_data = {"NEW": new_account}
+            window.populate_results()
+
+            self.assertIs(window.detail_panel.account, new_account)
+            self.assertEqual(window.detail_panel.name_label.text(), "新账号")
+            self.assertEqual(window.result_table.currentRow(), 0)
+
+            window.filtered_data = {}
+            window.populate_results()
+            self.assertIsNone(window.detail_panel.account)
+        finally:
+            window.close()
 
 
 class ParserTests(unittest.TestCase):
