@@ -73,4 +73,4 @@
 
 ## 如何安装程序
 
-下载并安装 [EVE藏宝阁检索工具V3.0.1](https://github.com/SakikoTogawa0214/EVEM_CBG_SearchPlus/releases/download/v3.0.1/EVE藏宝阁检索工具_V3.0.1_安装程序.exe)即可。
+下载并安装 [EVE藏宝阁检索工具V3.0.1](https://github.com/SakikoTogawa0214/EVEM_CBG_SearchPlus/releases/download/v3.0.1/EVE._V3.0.1_.exe)即可。
