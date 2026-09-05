@@ -18,6 +18,52 @@ DETAIL_API_PATH = "get_equip_detail"
 MAX_IDLE_SCROLLS = 3  # 连续几次没有扫到新号就判定为到底并停止
 DETAIL_PAGE_ATTEMPTS = 3
 DETAIL_BODY_RETRIES = 2
+LIST_PAGE_ATTEMPTS = 3
+
+
+def list_response_items(response):
+    """只接受商品列表响应，空列表也是有效结果。"""
+    if response.status != 200 or not any(
+        path in response.url for path in ("recommend.py", "search.py")
+    ):
+        return None
+    try:
+        payload = response.json()
+        if payload.get("status", 1) != 1:
+            return None
+        items = payload.get("result")
+        if isinstance(items, dict):
+            items = next((items[k] for k in ("equip_list", "items", "list")
+                          if isinstance(items.get(k), list)), None)
+        return items if isinstance(items, list) else None
+    except Exception:
+        # 登录页、无效 JSON 或 CDP 正文暂不可读都不能视为列表就绪。
+        return None
+
+
+def reload_list_page(page, ready, stopped, emit, timeout_error):
+    """等待实际列表数据，不依赖页面所有后台请求结束。"""
+    for attempt in range(1, LIST_PAGE_ATTEMPTS + 1):
+        if stopped():
+            return False
+        try:
+            page.reload(wait_until="domcontentloaded", timeout=15000)
+        except timeout_error:
+            # DOM 等待超时后，列表接口仍可能已经返回或稍后返回。
+            emit("页面刷新等待超时，正在检查商品列表响应")
+        deadline = time.monotonic() + 15
+        while not ready() and time.monotonic() < deadline:
+            if stopped():
+                return False
+            # 必须让 Playwright 分发 response 事件，不能用 time.sleep。
+            page.wait_for_timeout(100)
+        if stopped():
+            return False
+        if ready():
+            return True
+        if attempt < LIST_PAGE_ATTEMPTS:
+            emit(f"尚未收到有效商品列表，正在重试 {attempt + 1}/{LIST_PAGE_ATTEMPTS}")
+    raise RuntimeError(f"商品列表加载失败：已尝试 {LIST_PAGE_ATTEMPTS} 次，仍未收到有效列表响应；请检查浏览器登录状态、验证码及网络")
 
 
 @dataclass
@@ -381,7 +427,7 @@ def run_scan(max_scrolls_param=0, db_file=None, logger=print, stop_event=None):
 
     try:
         # Playwright 体积较大，只在真正更新数据时加载，避免拖慢 GUI 首屏。
-        from playwright.sync_api import sync_playwright
+        from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
 
         with sync_playwright() as playwright:
             browser = playwright.chromium.connect_over_cdp("http://localhost:9222")
@@ -430,15 +476,18 @@ def run_scan(max_scrolls_param=0, db_file=None, logger=print, stop_event=None):
                     f"详情读取已重试 {DETAIL_PAGE_ATTEMPTS} 次：{last_error}"
                 ) from last_error
 
+            list_ready = False
+
             def on_list(response):
-                if not (("recommend.py" in response.url or "search.py" in response.url) and response.status == 200):
+                nonlocal list_ready
+                items = list_response_items(response)
+                if items is None:
                     return
+                list_ready = True
                 try:
-                    payload = response.json()
-                    items = payload.get("result", [])
-                    if isinstance(items, dict):
-                        items = next((items.get(k) for k in ("equip_list", "items", "list") if isinstance(items.get(k), list)), [])
-                    for item in items if isinstance(items, list) else []:
+                    for item in items:
+                        if not isinstance(item, dict):
+                            continue
                         sn = item.get("game_ordersn")
                         if sn and sn not in session_seen_sns:
                             session_seen_sns.add(sn)
@@ -449,7 +498,10 @@ def run_scan(max_scrolls_param=0, db_file=None, logger=print, stop_event=None):
             list_page.on("response", on_list)
             listener_attached = True
             emit("已连接，正在读取商品列表")
-            list_page.reload(wait_until="networkidle")
+            if not reload_list_page(
+                list_page, lambda: list_ready, stopped, emit, PlaywrightTimeoutError
+            ):
+                return ScanResult(True, stopped=True, message="任务已停止")
             if interruptible_wait(2):
                 return ScanResult(True, stopped=True, message="任务已停止")
 
