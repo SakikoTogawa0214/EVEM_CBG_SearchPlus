@@ -66,7 +66,7 @@ else:
     BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 DB_FILE = os.path.join(BASE_DIR, "eve_full_data.json")
-CURRENT_VERSION = "3.0.1"
+CURRENT_VERSION = "3.0.2"
 GITHUB_REPO = "SakikoTogawa0214/EVEM_CBG_SearchPlus"
 GITHUB_PAGE = f"https://github.com/{GITHUB_REPO}"
 
@@ -957,7 +957,7 @@ class EveSearchApp(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("EVE藏宝阁检索工具 V3.0.1 by SakikoTogawa0214")
+        self.setWindowTitle("EVE藏宝阁检索工具 V3.0.2 by SakikoTogawa0214")
         self.resize(1520, 930)
         self.setMinimumSize(1180, 760)
 
@@ -1542,7 +1542,7 @@ class EveSearchApp(QMainWindow):
 
 def main():
     app = QApplication(sys.argv)
-    app.setApplicationName("EVE藏宝阁检索工具 V3.0.1 by SakikoTogawa0214")
+    app.setApplicationName("EVE藏宝阁检索工具 V3.0.2 by SakikoTogawa0214")
     app.setStyle("Fusion")
     app.setStyleSheet(APP_STYLE)
     window = EveSearchApp()

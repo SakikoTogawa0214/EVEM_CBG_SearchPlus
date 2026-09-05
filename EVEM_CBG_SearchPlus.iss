@@ -1,13 +1,16 @@
 #define MyAppName "EVE藏宝阁检索工具"
-#define MyAppVersion "3.0.1"
+#define MyAppVersion "3.0.2"
 #define MyAppPublisher "SakikoTogawa0214"
 #define MyAppExeName "EVEM_CBG_SearchPlus.exe"
+#ifndef MyAppSourceDir
+  #define MyAppSourceDir "dist\EVEM_CBG_SearchPlus"
+#endif
 
 [Setup]
 AppId={{98B4DBCC-7571-4DE8-A8B2-52B05AE47046}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
-AppVerName={#MyAppName} V3.0.1
+AppVerName={#MyAppName} V3.0.2
 AppPublisher={#MyAppPublisher}
 AppPublisherURL=https://github.com/SakikoTogawa0214/EVEM_CBG_SearchPlus
 AppSupportURL=https://github.com/SakikoTogawa0214/EVEM_CBG_SearchPlus/issues
@@ -17,7 +20,7 @@ DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=dist\installer
-OutputBaseFilename=EVE藏宝阁检索工具_V3.0.1_安装程序
+OutputBaseFilename=EVE藏宝阁检索工具_V3.0.2_安装程序
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -25,7 +28,7 @@ CloseApplications=yes
 RestartApplications=no
 LicenseFile=LICENSE
 UninstallDisplayIcon={app}\{#MyAppExeName}
-VersionInfoVersion=3.0.1.0
+VersionInfoVersion=3.0.2.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName} 安装程序
 VersionInfoProductName={#MyAppName}
@@ -35,7 +38,7 @@ VersionInfoProductVersion={#MyAppVersion}
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加快捷方式："; Flags: unchecked
 
 [Files]
-Source: "dist\EVEM_CBG_SearchPlus\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#MyAppSourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
