@@ -74,3 +74,15 @@
 ## 如何安装程序
 
 下载并安装 [EVE藏宝阁检索工具V3.0.2](https://github.com/SakikoTogawa0214/EVEM_CBG_SearchPlus/releases/download/v3.0.2/EVE_CBG_SearchPlus_v3.0.2_Setup.exe)即可。
+
+## Windows 打包与验证
+
+在项目 `.venv` 中安装 `requirements.txt` 和 `requirements-build.txt`，然后运行
+`./build_release.ps1`（仅生成程序目录时使用 `-SkipInstaller`）。生成安装包还需安装 Inno Setup 6。
+
+每次构建输出到独立的 `dist/releases/<时间戳>/`，保留已有产物。脚本会先检查发布目录的
+Qt DLL 是否可加载，再运行 EXE 的 `--smoke-test`，实际创建主窗口并进入 Qt 事件循环，
+随后自动退出；此模式不检查网络更新。验证失败时不会生成安装包。
+
+构建时限定 DLL 搜索路径，避免误打包 Poppler 等工具的同名 `icuuc.dll`。
+旧包若在导入 `QtCore` 时报“找不到指定的程序”，应使用重新构建的完整安装包。

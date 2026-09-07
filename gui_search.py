@@ -8,7 +8,7 @@ import time
 import webbrowser
 
 import requests
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
     QApplication,
@@ -955,7 +955,7 @@ class EveSearchApp(QMainWindow):
     _parse_version = staticmethod(parse_version)
     _version_gt = staticmethod(version_gt)
 
-    def __init__(self):
+    def __init__(self, *, check_updates=True):
         super().__init__()
         self.setWindowTitle("EVE藏宝阁检索工具 V3.0.2 by SakikoTogawa0214")
         self.resize(1520, 930)
@@ -973,7 +973,8 @@ class EveSearchApp(QMainWindow):
         self.build_ui()
         self.do_search()
         self.update_found.connect(self.prompt_update)
-        self.check_for_updates()
+        if check_updates:
+            self.check_for_updates()
 
     def build_ui(self):
         root = QWidget()
@@ -1541,12 +1542,17 @@ class EveSearchApp(QMainWindow):
 
 
 def main():
+    smoke_test = "--smoke-test" in sys.argv
+    if smoke_test:
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
     app = QApplication(sys.argv)
     app.setApplicationName("EVE藏宝阁检索工具 V3.0.2 by SakikoTogawa0214")
     app.setStyle("Fusion")
     app.setStyleSheet(APP_STYLE)
-    window = EveSearchApp()
+    window = EveSearchApp(check_updates=not smoke_test)
     window.show()
+    if smoke_test:
+        QTimer.singleShot(250, app.quit)
     return app.exec()
 
 

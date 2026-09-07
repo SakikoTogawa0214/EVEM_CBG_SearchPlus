@@ -6,6 +6,7 @@ __pycache__/
 build/
 dist/EVEM_CBG_SearchPlus/
 dist/installer/
+dist/releases/
 dist/v*/
 dist/*.zip
 eve_full_data.json

@@ -8,7 +8,13 @@ $ProjectRoot = $PSScriptRoot
 $Python = Join-Path $ProjectRoot ".venv\Scripts\python.exe"
 $SpecFile = Join-Path $ProjectRoot "EVEM_CBG_SearchPlus.spec"
 $InstallerScript = Join-Path $ProjectRoot "EVEM_CBG_SearchPlus.iss"
-$AppExe = Join-Path $ProjectRoot "dist\EVEM_CBG_SearchPlus\EVEM_CBG_SearchPlus.exe"
+# Keep previous builds intact and never merge stale DLLs into a new release.
+$BuildId = Get-Date -Format "yyyyMMdd-HHmmss-fff"
+$DistPath = Join-Path $ProjectRoot "dist\releases\$BuildId"
+$WorkPath = Join-Path $ProjectRoot "build\releases\$BuildId"
+$AppDir = Join-Path $DistPath "EVEM_CBG_SearchPlus"
+$AppExe = Join-Path $AppDir "EVEM_CBG_SearchPlus.exe"
+$PreviousReleaseDir = $env:EVECBG_RELEASE_DIR
 
 function Find-InnoCompiler {
     $Command = Get-Command "ISCC.exe" -ErrorAction SilentlyContinue
@@ -35,10 +41,17 @@ try {
         throw "PyInstaller is missing. Run: .venv\Scripts\pip install -r requirements-build.txt"
     }
 
-    Write-Host "[1/2] Building the fast-start onedir application..."
-    & $Python -m PyInstaller --noconfirm --clean $SpecFile
+    Write-Host "[1/3] Building the fast-start onedir application..."
+    & $Python -m PyInstaller --distpath $DistPath --workpath $WorkPath $SpecFile
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $AppExe)) {
         throw "PyInstaller failed to produce: $AppExe"
+    }
+
+    Write-Host "[2/3] Checking bundled Qt DLLs and application startup..."
+    $env:EVECBG_RELEASE_DIR = $AppDir
+    & $Python -m unittest tests.test_release_bundle -v
+    if ($LASTEXITCODE -ne 0) {
+        throw "Release startup verification failed; installer was not created."
     }
 
     if ($SkipInstaller) {
@@ -51,14 +64,15 @@ try {
         throw "Inno Setup 6 was not found. Install it and rerun, or use -SkipInstaller."
     }
 
-    Write-Host "[2/2] Building the single-file installer..."
-    & $Iscc $InstallerScript
+    Write-Host "[3/3] Building the single-file installer..."
+    & $Iscc "/DMyAppSourceDir=$AppDir" "/O$DistPath\installer" $InstallerScript
     if ($LASTEXITCODE -ne 0) {
         throw "Inno Setup failed."
     }
 
-    Write-Host "Release installer created under dist\installer."
+    Write-Host "Release installer created under $DistPath\installer."
 }
 finally {
+    $env:EVECBG_RELEASE_DIR = $PreviousReleaseDir
     Pop-Location
 }

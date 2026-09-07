@@ -1,5 +1,21 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+import os
+import sys
+
+
+# PyInstaller resolves DLLs through PATH. Tools such as Poppler ship an
+# incompatible icuuc.dll that can shadow Windows ICU and break QtCore.
+# Only use Windows and this Python environment during dependency collection.
+if sys.platform == 'win32':
+    windows_dir = os.environ['SystemRoot']
+    os.environ['PATH'] = os.pathsep.join([
+        os.path.join(windows_dir, 'System32'),
+        windows_dir,
+        sys.base_prefix,
+        os.path.join(sys.prefix, 'Scripts'),
+    ])
+
 
 a = Analysis(
     ['gui_search.py'],
