@@ -164,9 +164,13 @@ def parse_nanocore(contents, target_dict):
     for c in contents:
         c_type = c.get("type")
         if c_type == "title":
-            t_text = c.get("content", "")
+            t_text = clean_html(c.get("content", ""))
             if "当前装配" in t_text:
                 target_dict["当前装配"] = t_text.replace("当前装配纳米核心：", "").replace("当前装配：", "").strip()
+            elif t_text.startswith("[模式阵列]"):
+                name = t_text.removeprefix("[模式阵列]").strip()
+                if name and name != "无":
+                    target_dict.setdefault("模式阵列", []).append(name)
         elif c_type == "kv-list":
             for kv in c.get("contents", []):
                 lbl = kv.get("label", kv.get("lable", ""))  # 兼容网易错别字
@@ -363,7 +367,9 @@ def fetch_static_assets(game_ordersn):
             # 纳米核心如果全为空则清理
             if k == "纳米核心":
                 nano = clean_data["资产"][k]
-                if nano["当前装配"] == "无" and not nano["属性"] and not nano.get("库存"):
+                if nano["当前装配"] == "无" and not any(
+                    nano.get(key) for key in ("属性", "库存", "模式阵列")
+                ):
                     del clean_data["资产"][k]
             # 普通字典或列表为空则清理
             elif not clean_data["资产"][k]:

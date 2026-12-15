@@ -186,6 +186,39 @@ class FilterLogicTests(unittest.TestCase):
             ["乌鸦级热磁风暴核心"],
         )
 
+    def test_warehouse_and_ship_cores_are_searchable_together(self):
+        assets = {
+            "资产": {
+                "仓库": {
+                    "纳米核心": {"旭日级红色力量核心": 2, "渡鸦级热磁核心": 1},
+                    "数据库核心": {"涅斯托级先锋核心": 1},
+                    "物资补给箱": {"护卫舰纳米核心自选箱": 2},
+                },
+                "装配": {
+                    "默认分类": {
+                        "辉月级终焉回响智能核心 III型": 1,
+                        "跃迁核心优化系统 三型": 1,
+                        "狙击技术核心": 1,
+                        "纳福超级航母数据核心": 1,
+                    },
+                },
+            },
+        }
+        self.assertCountEqual(gui_search.nanocore_candidates(assets), [
+            "旭日级红色力量核心", "渡鸦级热磁核心", "涅斯托级先锋核心",
+            "辉月级终焉回响智能核心 III型",
+        ])
+        rules = {"nanocore": ["旭日级*", "*先锋核心", "辉月级*III型"]}
+        results, _ = filter_records(
+            {"A": {"精简资产数据": assets}}, NumericFilters(), rules
+        )
+        self.assertIn("A", results)
+        self.assertEqual(
+            gui_search.matching_nanocores(assets, ["旭日级*核心"]),
+            ["旭日级红色力量核心"],
+        )
+        self.assertFalse(gui_search.matching_nanocores(assets, ["仓库"]))
+
     def test_wildcard_is_bounded_to_one_name(self):
         match = gui_search.EveSearchApp._match_wildcard
         self.assertTrue(match("*级*核心", "乌鸦级热磁风暴核心"))
@@ -284,6 +317,34 @@ class GuiSelectionTests(unittest.TestCase):
                 "资产": {},
             },
         }
+
+    def test_nanocore_list_merges_sources_and_highlights_by_name(self):
+        panel = gui_search.CharacterDetailWidget()
+        self.addCleanup(panel.close)
+        account = self.account("测试角色")
+        account["精简资产数据"]["资产"] = {
+            "纳米核心": {"当前装配": "元帅级碎星核心"},
+            "装配": {"默认分类": {"元帅级碎星核心": 1}},
+            "仓库": {
+                "纳米核心": {"旭日级红色力量核心": 1},
+                "数据库核心": {"涅斯托级先锋核心": 1, "元帅级碎星核心": 1},
+            },
+        }
+        panel.set_account("A", account, {"nanocore": ["旭日级*核心"]})
+        self.assertEqual(panel.core_list.count(), 3)
+        self.assertIn("3 种", panel.core_title.text())
+        self.assertIn("数据库 2", " ".join(panel.core_summary.text().split()))
+        items = [panel.core_list.item(i) for i in range(3)]
+        self.assertIn("元帅级碎星核心", items[0].text())
+        self.assertIn("当前装配", items[0].text())
+        self.assertIn("数据库", items[0].text())
+        highlighted = [i for i in items if i.background().color().name() == "#cfe8e3"]
+        self.assertEqual(len(highlighted), 1)
+        self.assertIn("旭日级红色力量核心", highlighted[0].text())
+        self.assertIn("仓库", highlighted[0].text())
+        panel.set_account("B", self.account("空角色"), {})
+        self.assertEqual(panel.core_summary.text(), "")
+        self.assertEqual(panel.core_list.item(0).text(), "未发现可识别的纳米核心")
 
     def test_single_new_result_replaces_previous_row_zero_detail(self):
         def load_empty(window, show_error=True):
@@ -389,6 +450,45 @@ class ParserTests(unittest.TestCase):
         }
         parsed = self.parse_tabs([asset_tab])
         self.assertEqual(parsed["资产"]["纳米核心"]["库存"]["元帅级碎星核心"], 1)
+
+    def test_equipped_core_and_mode_array_are_both_retained(self):
+        core_tab = {
+            "tab_name": "纳米核心",
+            "contents": [
+                {"type": "title", "content": "当前装配纳米核心：元帅级落雪碎冰智能核心"},
+                {"type": "title", "content": "[模式阵列]元帅级星辰之音智能核心"},
+                {"type": "kv-list", "contents": [{"label": "生效属性", "value": "属性值"}]},
+            ],
+        }
+        parsed = self.parse_tabs([{
+            "tab_name": "资产",
+            "contents": [{"type": "tabs", "contents": [core_tab]}],
+        }])
+        self.assertEqual(gui_search.nanocore_candidates(parsed), [
+            "元帅级落雪碎冰智能核心", "元帅级星辰之音智能核心",
+        ])
+
+    def test_warehouse_cores_without_a_separate_nanocore_tab(self):
+        warehouse = {
+            "tab_name": "仓库",
+            "contents": [
+                {"type": "text", "content": "纳米核心"},
+                {"type": "icon-list", "contents": [
+                    {"label": "旭日级红色力量核心"}, {"label": "冲锋者级森林核心"},
+                ]},
+                {"type": "text", "content": "数据库核心"},
+                {"type": "icon-list", "contents": [{"label": "涅斯托级先锋核心"}]},
+            ],
+        }
+        parsed = self.parse_tabs([{
+            "tab_name": "资产",
+            "contents": [{"type": "tabs", "contents": [warehouse]}],
+        }])
+        self.assertEqual(gui_search.nanocore_sources(parsed), {
+            "旭日级红色力量核心": ["仓库"],
+            "冲锋者级森林核心": ["仓库"],
+            "涅斯托级先锋核心": ["数据库"],
+        })
 
 
 class StorageTests(unittest.TestCase):

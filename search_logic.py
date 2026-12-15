@@ -38,57 +38,78 @@ def match_wildcard(pattern, text):
     return re.fullmatch(regex, text, flags=re.IGNORECASE) is not None
 
 
-def nanocore_candidates(assets):
-    """只提取真实核心位置，排除材料、蓝图和补给箱。"""
+def matches_any_wildcard(patterns, text):
+    return any(match_wildcard(pattern, text) for pattern in patterns)
+
+
+# 混合装备清单中的核心名包含舰船级别，有时还带有型号或军团后缀。
+_SHIP_CORE = re.compile(r".+级.+核心(?:\s*[IVX]+型|-\[[^]]+\].+)?")
+
+
+def _equipment_nanocores(node):
+    if isinstance(node, dict):
+        for key, value in node.items():
+            yield from _equipment_nanocores(key)
+            if isinstance(value, (dict, list, str)):
+                yield from _equipment_nanocores(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _equipment_nanocores(value)
+    elif isinstance(node, str):
+        name = node.strip()
+        if "数据核心" not in name and _SHIP_CORE.fullmatch(name):
+            yield name
+
+
+def nanocore_sources(assets):
+    """按名称合并核心来源，当前装配优先。"""
     section = assets.get("资产", {}) if isinstance(assets, dict) else {}
-    names = []
+    sources = {}
 
-    def add(value):
-        value = str(value or "").strip()
-        if value and value != "无" and value not in names:
-            names.append(value)
+    def add(name, source):
+        if not isinstance(name, str):
+            return
+        name = name.strip()
+        if not name or name == "无":
+            return
+        locations = sources.setdefault(name, [])
+        if source not in locations:
+            locations.append(source)
 
-    def collect_suffix_core(node):
-        if isinstance(node, dict):
-            for key, value in node.items():
-                if str(key).strip().endswith("核心"):
-                    add(key)
-                if isinstance(value, (dict, list)):
-                    collect_suffix_core(value)
-        elif isinstance(node, list):
-            for value in node:
-                if isinstance(value, str) and value.strip().endswith("核心"):
-                    add(value)
-                elif isinstance(value, (dict, list)):
-                    collect_suffix_core(value)
+    def add_group(group, source):
+        if isinstance(group, (dict, list)):
+            for name in group:
+                add(name, source)
 
     nanocore = section.get("纳米核心", {})
     if isinstance(nanocore, dict):
-        add(nanocore.get("当前装配"))
-        inventory = nanocore.get("库存", {})
-        if isinstance(inventory, dict):
-            for core_name in inventory:
-                add(core_name)
+        add(nanocore.get("当前装配"), "当前装配")
+        add_group(nanocore.get("模式阵列"), "模式阵列")
+        add_group(nanocore.get("库存"), "库存")
+
+    for name in _equipment_nanocores(section.get("装配")):
+        if "当前装配" not in sources.get(name, []):
+            add(name, "装配清单")
 
     warehouse = section.get("仓库", {})
     if isinstance(warehouse, dict):
-        database_cores = warehouse.get("数据库核心", {})
-        if isinstance(database_cores, dict):
-            for core_name in database_cores:
-                add(core_name)
-        collect_suffix_core(warehouse.get("装备", {}))
+        add_group(warehouse.get("纳米核心"), "仓库")
+        add_group(warehouse.get("数据库核心"), "数据库")
+        for name in _equipment_nanocores(warehouse.get("装备")):
+            add(name, "仓库装备")
+    return sources
 
-    collect_suffix_core(section.get("装配", {}))
-    return names
+
+def nanocore_candidates(assets):
+    return list(nanocore_sources(assets))
 
 
 def matching_nanocores(assets, rules):
-    candidates = nanocore_candidates(assets)
     if not rules:
         return []
     return [
-        name for name in candidates
-        if any(match_wildcard(rule, name) for rule in rules)
+        name for name in nanocore_candidates(assets)
+        if matches_any_wildcard(rules, name)
     ]
 
 

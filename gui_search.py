@@ -6,6 +6,7 @@ import sys
 import threading
 import time
 import webbrowser
+from collections import Counter
 
 import requests
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
@@ -52,8 +53,10 @@ from search_logic import (
     implant_matches_rule,
     implants_match_rules,
     match_wildcard,
+    matches_any_wildcard,
     matching_nanocores,
     nanocore_candidates,
+    nanocore_sources,
     parse_version,
     safe_int,
     version_gt,
@@ -250,6 +253,9 @@ QTableWidget, QTreeWidget, QListWidget {
 }
 QTableWidget::item, QTreeWidget::item, QListWidget::item {
     padding: 7px 8px;
+}
+/* 核心列表的行边框会覆盖 QListWidgetItem 设置的匹配底色。 */
+QTableWidget::item, QTreeWidget::item, QListWidget#keywordList::item {
     border-bottom: 1px solid #EDF0F2;
 }
 QTableWidget::item:selected, QTreeWidget::item:selected, QListWidget::item:selected {
@@ -439,6 +445,7 @@ class KeywordDialog(QDialog):
         layout.addLayout(add_row)
 
         self.list_widget = QListWidget()
+        self.list_widget.setObjectName("keywordList")
         self.list_widget.addItems(values)
         layout.addWidget(self.list_widget, 1)
 
@@ -710,9 +717,18 @@ class CharacterDetailWidget(QFrame):
         self.implant_table.setAlternatingRowColors(True)
         self.implant_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         layout.addWidget(self.implant_table, 3)
-        core_title = QLabel("纳米核心")
-        core_title.setObjectName("sectionTitle")
-        layout.addWidget(core_title)
+        core_header = QHBoxLayout()
+        core_header.setSpacing(2)
+        self.core_title = QLabel("纳米核心")
+        self.core_title.setObjectName("sectionTitle")
+        core_header.addWidget(self.core_title)
+        self.core_summary = QLabel()
+        self.core_summary.setProperty("muted", True)
+        self.core_summary.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.core_summary.setWordWrap(True)
+        self.core_summary.setToolTip("同名核心可能有多个来源，总数按名称去重。")
+        core_header.addWidget(self.core_summary, 1)
+        layout.addLayout(core_header)
         self.core_list = QListWidget()
         self.core_list.setAlternatingRowColors(True)
         layout.addWidget(self.core_list, 2)
@@ -764,6 +780,8 @@ class CharacterDetailWidget(QFrame):
         self.overview_layout.addStretch()
         self.skills_tree.clear()
         self.implant_table.setRowCount(0)
+        self.core_title.setText("纳米核心")
+        self.core_summary.clear()
         self.core_list.clear()
         self.assets_tree.clear()
         self.tabs.setCurrentIndex(0)
@@ -854,12 +872,17 @@ class CharacterDetailWidget(QFrame):
                 self.implant_table.setItem(row, column, item)
 
         self.core_list.clear()
+        cores = nanocore_sources(assets)
+        self.core_title.setText(f"纳米核心（{len(cores)} 种）")
+        counts = Counter(source for sources in cores.values() for source in sources)
+        self.core_summary.setText(" · ".join(
+            f"{source}\u00a0{count}" for source, count in counts.items()
+        ))
         core_rules = filters.get("nanocore", [])
-        matched_names = set(matching_nanocores(assets, core_rules))
-        for core_name in nanocore_candidates(assets):
-            item = QListWidgetItem(core_name)
-            item.setToolTip(core_name)
-            if core_name in matched_names:
+        for core_name, sources in cores.items():
+            item = QListWidgetItem(f"{core_name}  ·  {' / '.join(sources)}")
+            item.setToolTip(item.text())
+            if matches_any_wildcard(core_rules, core_name):
                 item.setBackground(QColor("#CFE8E3"))
             self.core_list.addItem(item)
         if not self.core_list.count():
