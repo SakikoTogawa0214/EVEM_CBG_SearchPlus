@@ -1,5 +1,6 @@
 import html
 import json
+import math
 import os
 import subprocess
 import sys
@@ -254,8 +255,9 @@ QTableWidget, QTreeWidget, QListWidget {
 QTableWidget::item, QTreeWidget::item, QListWidget::item {
     padding: 7px 8px;
 }
-/* 核心列表的行边框会覆盖 QListWidgetItem 设置的匹配底色。 */
-QTableWidget::item, QTreeWidget::item, QListWidget#keywordList::item {
+/* 需要高亮的技能、植入体和核心不能使用会覆盖匹配底色的行边框。 */
+QTableWidget#results::item, QTableWidget#implantRules::item,
+QTreeWidget#assets::item, QListWidget#keywordList::item {
     border-bottom: 1px solid #EDF0F2;
 }
 QTableWidget::item:selected, QTreeWidget::item:selected, QListWidget::item:selected {
@@ -554,6 +556,7 @@ class ImplantRulesDialog(QDialog):
         layout.addWidget(note)
 
         self.table = QTableWidget(0, 3)
+        self.table.setObjectName("implantRules")
         self.table.setHorizontalHeaderLabels(["名称包含", "型号", "最低等级"])
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
@@ -736,6 +739,7 @@ class CharacterDetailWidget(QFrame):
 
     def _build_assets_tab(self):
         self.assets_tree = QTreeWidget()
+        self.assets_tree.setObjectName("assets")
         self.assets_tree.setHeaderLabels(["资产", "数量 / 内容"])
         self.assets_tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.assets_tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
@@ -939,7 +943,7 @@ class CrawlWorker(QThread):
             with sync_playwright() as playwright:
                 browser = playwright.chromium.connect_over_cdp("http://localhost:9222")
                 if not browser.contexts:
-                    raise RuntimeError("Chrome 中没有可用页面")
+                    raise scan.ScanError("Chrome 中没有可用页面")
                 context = browser.contexts[0]
                 page = next((page for page in context.pages if "/cgi/mweb/pl" in page.url), None)
                 if page is None:
@@ -960,7 +964,7 @@ class CrawlWorker(QThread):
             self.result = scan.ScanResult(
                 False,
                 stopped=self.stop_event.is_set(),
-                message=f"运行异常：{exc}",
+                message=f"连接藏宝阁失败，请检查调试浏览器（{scan.error_summary(exc)}）",
             )
             self.log.emit(self.result.message, "error")
 
@@ -1196,6 +1200,7 @@ class EveSearchApp(QMainWindow):
         layout.addWidget(header)
 
         self.result_table = QTableWidget(0, 7)
+        self.result_table.setObjectName("results")
         self.result_table.setHorizontalHeaderLabels(
             ["角色", "价格", "技能点", "保险点", "洗点", "自由点", "编号"]
         )
@@ -1243,7 +1248,7 @@ class EveSearchApp(QMainWindow):
             if not text:
                 return float("inf") if as_float else 0
             value = float(text) if as_float else int(text)
-            if value < 0:
+            if value < 0 or (as_float and not math.isfinite(value)):
                 raise ValueError
             return value * multiplier
 
@@ -1490,9 +1495,18 @@ class EveSearchApp(QMainWindow):
     def finish_crawl(self, result):
         self.update_button.setEnabled(True)
         self.stop_button.setEnabled(False)
+        summary = f"新增 {result.added}，刷新 {result.updated}"
+        if result.retained_assets:
+            summary += f"，其中 {result.retained_assets} 条沿用上次资产"
+        if result.withdrawn:
+            summary += f"，卖家取回 {result.withdrawn}"
+        summary += f"，失败 {result.failed}"
         if not result.success:
-            self.crawl_status.setText("更新失败，请查看运行日志")
-            QMessageBox.critical(self, "更新失败", result.message or "抓取任务未完成。")
+            if result.processed or result.withdrawn:
+                self.do_search()
+            self.crawl_status.setText(f"更新未完成：{summary}")
+            reason = result.message or "抓取任务未完成。"
+            QMessageBox.critical(self, "更新未完成", f"{reason}\n{summary}")
             return
         if not self.do_search():
             self.crawl_status.setText("更新已结束，检索结果未刷新")
@@ -1501,8 +1515,12 @@ class EveSearchApp(QMainWindow):
         if result.stopped:
             self.crawl_status.setText("任务已停止，已完成批次已保存")
             self.statusBar().showMessage("抓取任务已停止")
+        elif result.failed or result.retained_assets:
+            self.crawl_status.setText(f"部分更新：{summary}")
+            self.append_log(f"部分更新：{summary}", "warning")
+            note = result.message if result.failed else "部分商品的资产未能刷新，请稍后重试。"
+            QMessageBox.warning(self, "部分更新", f"{note}\n{summary}")
         else:
-            summary = f"新增 {result.added}，刷新 {result.updated}，失败 {result.failed}"
             self.crawl_status.setText(f"最近一次更新完成：{summary}")
             self.append_log(f"更新完成：{summary}", "success")
             QMessageBox.information(self, "更新完成", summary)

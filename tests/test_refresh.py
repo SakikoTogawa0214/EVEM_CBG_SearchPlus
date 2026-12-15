@@ -89,6 +89,40 @@ class RefreshTests(unittest.TestCase):
         self.window.do_search()
         self.assertEqual(self.window.result_table.rowCount(), 0)
 
+    def test_incomplete_scan_shows_saved_rows_and_reports_failure(self):
+        scan.save_database_atomic({"A": {"真实昵称": "已保存", "价格": 200}}, self.path)
+        with patch.object(QMessageBox, "critical") as error:
+            self.window.finish_crawl(scan.ScanResult(
+                False, processed=1, updated=1, message="商品列表响应不完整"
+            ))
+        self.assertEqual(self.window.detail_panel.name_label.text(), "已保存")
+        self.assertIn("商品列表响应不完整", error.call_args.args[2])
+        self.assertIn("更新未完成", self.window.crawl_status.text())
+
+    def test_incomplete_scan_removes_withdrawn_row_even_without_price_updates(self):
+        self.records["1"]["在售状态"] = "已下架"
+        scan.save_database_atomic(self.records, self.path)
+        with patch.object(QMessageBox, "critical") as error:
+            self.window.finish_crawl(scan.ScanResult(
+                False, withdrawn=1, message="商品列表响应不完整"
+            ))
+        self.assertNotIn("1", self.window.filtered_data)
+        self.assertEqual(self.window.result_table.rowCount(), len(self.records) - 1)
+        self.assertIn("卖家取回 1", error.call_args.args[2])
+
+    def test_retained_assets_are_reported_as_partial_refresh(self):
+        with patch.object(QMessageBox, "warning") as warning:
+            self.window.finish_crawl(scan.ScanResult(
+                True, processed=1, updated=1, retained_assets=1
+            ))
+        self.assertIn("沿用上次资产", warning.call_args.args[2])
+
+    def test_non_finite_price_filters_are_rejected(self):
+        for value in ("NaN", "inf", "1e999"):
+            self.window.price_input.setText(value)
+            with self.assertRaises(ValueError):
+                self.window.parse_numeric_filters()
+
     def test_close_waits_for_worker_without_blocking_the_window(self):
         running = threading.Event()
         saved = threading.Event()

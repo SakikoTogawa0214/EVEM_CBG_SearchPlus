@@ -48,7 +48,7 @@ class RelistingTests(unittest.TestCase):
         results, _ = filter_records(records, NumericFilters(), {})
         self.assertEqual(list(results), ["latest"])
 
-    def simulate_scan(self, listings, *, limit=1, assets=None, stop_event=None):
+    def simulate_scan(self, listings, *, limit=1, assets=None, stop_event=None, expected_success=True):
         records = {"old": listing(10, 100), "other": dict(listing(11, 200), 真实昵称="其他角色")}
         saves = []
         session = MagicMock()
@@ -77,7 +77,7 @@ class RelistingTests(unittest.TestCase):
             patch.object(scan, "fetch_static_assets", return_value=assets),
         ):
             result = scan.run_scan(limit, logger=Mock(), stop_event=stop_event)
-        self.assertTrue(result.success, result.message)
+        self.assertEqual(result.success, expected_success, result.message)
         return result, saves, records
 
     def test_partial_scan_retires_old_listing_in_the_same_save(self):
@@ -92,10 +92,20 @@ class RelistingTests(unittest.TestCase):
         self.assertEqual(saves[0]["other"]["在售状态"], "在售")
 
     def test_failed_new_listing_does_not_hide_previous_snapshot(self):
-        result, saves, records = self.simulate_scan({"new": ("2026-12-15 10:00:00", "上架中")})
+        result, saves, records = self.simulate_scan(
+            {"new": ("2026-12-15 10:00:00", "上架中")}, expected_success=False
+        )
         self.assertEqual(result.failed, 1)
         self.assertFalse(saves)
         self.assertEqual(records["old"]["在售状态"], "在售")
+
+    def test_full_scan_with_all_details_failed_does_not_delist_anything(self):
+        result, saves, records = self.simulate_scan(
+            {"new": ("2026-12-15 10:00:00", "上架中")}, limit=0, expected_success=False
+        )
+        self.assertIn("全部读取失败", result.message)
+        self.assertFalse(saves)
+        self.assertTrue(all(row["在售状态"] == "在售" for row in records.values()))
 
     def test_stop_during_batch_preserves_unrelated_listings(self):
         stop = threading.Event()

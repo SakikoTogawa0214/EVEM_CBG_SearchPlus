@@ -234,6 +234,20 @@ class FilterLogicTests(unittest.TestCase):
         self.assertIn("A", results)
         dumps.assert_not_called()
 
+    def test_malformed_records_do_not_break_the_rest_of_the_search(self):
+        records = {
+            "good": {"价格": 100},
+            "bad_price": {"价格": "NaN"},
+            "bad_data": {"精简资产数据": None},
+            "bad_person": {"精简资产数据": {"人物": None}},
+            "bad_skills": {"精简资产数据": {"技能": {"技能组": None}}},
+            "bad_implants": {"精简资产数据": {"人物": {"植入体": [None]}}},
+            "bad_assets": {"精简资产数据": {"资产": None}},
+        }
+        results, stats = filter_records(records, NumericFilters(), {})
+        self.assertEqual(list(results), ["good"])
+        self.assertEqual(stats.invalid, 6)
+
     def test_implant_rules_require_distinct_entries(self):
         implants = [{"名称": "聚焦晶体 标准型", "等级": 20}]
         rules = [
@@ -259,6 +273,17 @@ class FilterLogicTests(unittest.TestCase):
 
 
 class ResponseRecoveryTests(unittest.TestCase):
+    def test_stop_during_replay_delay_prevents_another_request(self):
+        first = ApiResponse({}, status=503)
+        context = RequestContext([first])
+        with self.assertRaises(InterruptedError):
+            scan.read_response_json(
+                BrowserResponse(error=RuntimeError("missing body")),
+                context, wait=lambda _: True,
+            )
+        self.assertEqual(context.calls, 1)
+        self.assertTrue(first.disposed)
+
     def test_browser_response_is_used_when_body_is_available(self):
         expected = {"status": 1}
         context = RequestContext([])
@@ -399,6 +424,13 @@ class ParserTests(unittest.TestCase):
         with patch.object(scan.requests, "get", return_value=FakeResponse(tabs)):
             return scan.fetch_static_assets("fixture")["精简资产数据"]
 
+    def test_empty_or_unrecognized_asset_page_is_unavailable(self):
+        for tabs in ([], [{"tab_name": "未知页面"}], [{"tab_name": "资产", "contents": []}]):
+            with self.subTest(tabs=tabs), patch.object(
+                scan.requests, "get", return_value=FakeResponse(tabs)
+            ):
+                self.assertIsNone(scan.fetch_static_assets("fixture"))
+
     def test_asset_tab_is_parsed_regardless_of_currency_order(self):
         asset_tab = {
             "tab_name": "资产",
@@ -517,6 +549,36 @@ class StorageTests(unittest.TestCase):
             scan.save_database_atomic(expected, path)
             self.assertEqual(scan.load_database(path), expected)
             self.assertFalse(any(name.endswith(".tmp") for name in os.listdir(directory)))
+
+    def test_zero_byte_database_is_not_a_missing_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "database.json")
+            self.assertEqual(scan.load_database(path), {})
+            with open(path, "wb"):
+                pass
+            with self.assertRaises(ValueError):
+                scan.load_database(path)
+            self.assertFalse(scan.run_scan(1, db_file=path, logger=lambda _: None).success)
+            self.assertEqual(os.path.getsize(path), 0)
+
+    def test_short_windows_read_lock_retries_only_the_replace(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "database.json")
+            scan.save_database_atomic({"old": {}}, path)
+            replace = os.replace
+            busy = PermissionError()
+            busy.winerror = 5
+
+            def replace_after_read(source, target):
+                self.assertEqual(scan.load_database(target), {"old": {}})
+                if replace_mock.call_count == 1:
+                    raise busy
+                replace(source, target)
+
+            with patch.object(os, "replace", side_effect=replace_after_read) as replace_mock:
+                scan.save_database_atomic({"new": {}}, path)
+            self.assertEqual(replace_mock.call_count, 2)
+            self.assertEqual(scan.load_database(path), {"new": {}})
 
     def test_invalid_scroll_count_is_reported(self):
         result = scan.run_scan(-1, logger=lambda _message: None)

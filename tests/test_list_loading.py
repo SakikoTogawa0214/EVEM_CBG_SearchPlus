@@ -65,7 +65,7 @@ class ListLoadingTests(unittest.TestCase):
         context.pages = [listing]
         detail = context.new_page.return_value
         response = detail.expect_response.return_value.__enter__.return_value.value
-        response.json.return_value = {"status": 1, "equip": {"equip_name": "测试"}}
+        response.json.return_value = {"status": 1, "equip": {"equip_name": "测试", "price": 10000}}
         detail.close.side_effect = lambda: calls.append("close")
         listing.remove_listener.side_effect = lambda *_: calls.append("remove")
         session.__exit__.side_effect = lambda *_: calls.append("disconnect")
@@ -97,7 +97,8 @@ class ListLoadingTests(unittest.TestCase):
         self.assertTrue(result.success, result.message)
         self.assertEqual(result.processed, 2)
         self.assertEqual(set(save.call_args.args[0]), {"initial", "after-scroll"})
-        self.assertEqual(calls, ["remove", "close", "disconnect"])
+        self.assertEqual(calls, ["remove", "remove", "remove", "close", "disconnect"])
+        self.assertCountEqual(listing.on.call_args_list, listing.remove_listener.call_args_list)
         listing.close.assert_not_called()
         browser.close.assert_not_called()
 

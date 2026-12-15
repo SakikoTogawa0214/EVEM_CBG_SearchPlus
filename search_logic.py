@@ -1,4 +1,5 @@
 import json
+import math
 import re
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
@@ -167,6 +168,26 @@ def implants_match_rules(implants, rules):
     return all(assign(index, set()) for index in range(len(candidates_by_rule)))
 
 
+def _valid_asset_sections(assets):
+    """允许旧库缺少分类，但已有分类应能被检索和详情页正常读取。"""
+    if not isinstance(assets, dict):
+        return False
+    person = assets.get("人物", {})
+    skills = assets.get("技能", {})
+    if not isinstance(person, dict) or not isinstance(skills, dict):
+        return False
+    implants = person.get("植入体", [])
+    return (
+        isinstance(person.get("基础信息", {}), dict)
+        and isinstance(person.get("认知神经科学", {}), dict)
+        and isinstance(implants, list)
+        and all(isinstance(implant, dict) for implant in implants)
+        and all(isinstance(group, list) for group in skills.values())
+        and isinstance(assets.get("货币", {}), dict)
+        and isinstance(assets.get("资产", {}), dict)
+    )
+
+
 def filter_records(all_data, numeric, rules):
     results = {}
     invalid = 0
@@ -177,10 +198,16 @@ def filter_records(all_data, numeric, rules):
     superseded = superseded_listing_ids(all_data)
 
     for sn, account in all_data.items():
-        if sn in superseded or not isinstance(account, dict) or account.get("在售状态") == "已下架":
+        if not isinstance(account, dict):
+            invalid += 1
+            continue
+        if sn in superseded or account.get("在售状态") == "已下架":
             continue
         active += 1
         assets = account.get("精简资产数据", {})
+        if not _valid_asset_sections(assets) or not isinstance(account.get("真实昵称") or "", str):
+            invalid += 1
+            continue
         basic = assets.get("人物", {}).get("基础信息", {})
         try:
             price = float(account.get("价格", 0) or 0)
@@ -188,7 +215,11 @@ def filter_records(all_data, numeric, rules):
             reset_points = safe_int(basic.get("洗点点数", 0))
             free_points = safe_int(basic.get("自由技能点", 0))
             insurance = safe_int(assets.get("货币", {}).get("保险点", 0))
-        except (TypeError, ValueError):
+            if price < 0 or not all(map(math.isfinite, (
+                price, skill_points, reset_points, free_points, insurance
+            ))):
+                raise ValueError
+        except (TypeError, ValueError, OverflowError):
             invalid += 1
             continue
 
