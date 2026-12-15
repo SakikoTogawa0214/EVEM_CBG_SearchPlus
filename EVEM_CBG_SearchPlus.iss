@@ -1,5 +1,5 @@
 #define MyAppName "EVE藏宝阁检索工具"
-#define MyAppVersion "3.0.2"
+#define MyAppVersion "3.0.3"
 #define MyAppPublisher "SakikoTogawa0214"
 #define MyAppExeName "EVEM_CBG_SearchPlus.exe"
 #ifndef MyAppSourceDir
@@ -10,7 +10,7 @@
 AppId={{98B4DBCC-7571-4DE8-A8B2-52B05AE47046}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
-AppVerName={#MyAppName} V3.0.2
+AppVerName={#MyAppName} V{#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 AppPublisherURL=https://github.com/SakikoTogawa0214/EVEM_CBG_SearchPlus
 AppSupportURL=https://github.com/SakikoTogawa0214/EVEM_CBG_SearchPlus/issues
@@ -20,7 +20,7 @@ DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=dist\installer
-OutputBaseFilename=EVE藏宝阁检索工具_V3.0.2_安装程序
+OutputBaseFilename=EVE_CBG_SearchPlus_v{#MyAppVersion}_Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -28,7 +28,7 @@ CloseApplications=yes
 RestartApplications=no
 LicenseFile=LICENSE
 UninstallDisplayIcon={app}\{#MyAppExeName}
-VersionInfoVersion=3.0.2.0
+VersionInfoVersion={#MyAppVersion}.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName} 安装程序
 VersionInfoProductName={#MyAppName}
