@@ -925,12 +925,12 @@ class CharacterDetailWidget(QFrame):
 
 class CrawlWorker(QThread):
     log = Signal(str, str)
-    result_ready = Signal(object)
 
     def __init__(self, max_scrolls, stop_event, parent=None):
         super().__init__(parent)
         self.max_scrolls = max_scrolls
         self.stop_event = stop_event
+        self.result = None
 
     def run(self):
         try:
@@ -947,23 +947,22 @@ class CrawlWorker(QThread):
                     self.log.emit("正在打开藏宝阁商品列表", "")
                     page.goto("https://evem.cbg.163.com/cgi/mweb/pl", wait_until="domcontentloaded")
                     if self.stop_event.wait(1):
-                        self.result_ready.emit(scan.ScanResult(True, stopped=True, message="任务已停止"))
+                        self.result = scan.ScanResult(True, stopped=True, message="任务已停止")
                         return
 
-            result = scan.run_scan(
+            self.result = scan.run_scan(
                 self.max_scrolls,
                 db_file=DB_FILE,
                 logger=lambda message: self.log.emit(str(message), ""),
                 stop_event=self.stop_event,
             )
         except Exception as exc:
-            result = scan.ScanResult(
+            self.result = scan.ScanResult(
                 False,
                 stopped=self.stop_event.is_set(),
                 message=f"运行异常：{exc}",
             )
-            self.log.emit(result.message, "error")
-        self.result_ready.emit(result)
+            self.log.emit(self.result.message, "error")
 
 
 class EveSearchApp(QMainWindow):
@@ -985,14 +984,15 @@ class EveSearchApp(QMainWindow):
         self.setMinimumSize(1180, 760)
 
         self.all_data = {}
+        self._db_revision = None
         self.filtered_data = {}
         self.filter_lists = {"skill": [], "global": [], "imp": [], "nanocore": []}
         self.rule_summaries = {}
         self.stop_event = threading.Event()
         self.crawl_worker = None
+        self._close_after_crawl = False
         self.log_lines = []
 
-        self.load_data(show_error=False)
         self.build_ui()
         self.do_search()
         self.update_found.connect(self.prompt_update)
@@ -1205,11 +1205,6 @@ class EveSearchApp(QMainWindow):
         self.result_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.result_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.result_table.setSortingEnabled(True)
-        header_view = self.result_table.horizontalHeader()
-        header_view.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for column in range(1, 6):
-            header_view.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
-        header_view.setSectionResizeMode(6, QHeaderView.ResizeMode.ResizeToContents)
         self.result_table.itemSelectionChanged.connect(self.show_selected_account)
         self.result_table.itemDoubleClicked.connect(lambda _item: self.open_selected_account())
         layout.addWidget(self.result_table, 1)
@@ -1227,7 +1222,15 @@ class EveSearchApp(QMainWindow):
 
     def load_data(self, show_error=True):
         try:
-            self.all_data = scan.load_database(DB_FILE)
+            # 抓取程序按批次原子替换文件。连续检索时复用同一版本，换库后再读取。
+            try:
+                info = os.stat(DB_FILE)
+                revision = (DB_FILE, info.st_ino, info.st_mtime_ns, info.st_size)
+            except FileNotFoundError:
+                revision = (DB_FILE, None)
+            if revision != self._db_revision:
+                self.all_data = scan.load_database(DB_FILE)
+                self._db_revision = revision
             return True
         except (OSError, json.JSONDecodeError, ValueError) as exc:
             if show_error:
@@ -1257,9 +1260,9 @@ class EveSearchApp(QMainWindow):
             numeric = self.parse_numeric_filters()
         except ValueError:
             QMessageBox.warning(self, "输入有误", "数值条件必须是大于或等于 0 的数字。")
-            return
+            return False
         if not self.load_data(show_error=True):
-            return
+            return False
 
         self.filtered_data, stats = filter_records(
             self.all_data, numeric, self.filter_lists
@@ -1272,8 +1275,13 @@ class EveSearchApp(QMainWindow):
         )
         if stats.invalid:
             self.append_log(f"检索时跳过 {stats.invalid} 条格式异常记录", "warning")
+        return True
 
     def populate_results(self):
+        # 可见表格逐格更新时，ResizeToContents 会反复测量整列。
+        # blockSignals 只屏蔽选择信号，填表期间还需暂停自动列宽。
+        header = self.result_table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
         self.result_table.blockSignals(True)
         try:
             # 清除旧检索留下的当前行；否则新结果也只有第 0 行时不会触发选中事件。
@@ -1306,6 +1314,8 @@ class EveSearchApp(QMainWindow):
                 self.result_table.setCurrentCell(0, 0)
                 self.result_table.selectRow(0)
         finally:
+            header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+            header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
             self.result_table.blockSignals(False)
 
         if self.result_table.rowCount():
@@ -1426,7 +1436,7 @@ class EveSearchApp(QMainWindow):
         self.browser_chip.setText("浏览器启动中")
 
     def start_crawl(self):
-        if self.crawl_worker and self.crawl_worker.isRunning():
+        if self.crawl_worker is not None:
             QMessageBox.information(self, "任务运行中", "当前更新任务尚未结束。")
             return
         answer = QMessageBox.question(
@@ -1455,7 +1465,7 @@ class EveSearchApp(QMainWindow):
         self.append_log("开始更新在售数据")
         self.crawl_worker = CrawlWorker(max_scrolls, self.stop_event, self)
         self.crawl_worker.log.connect(self.append_log)
-        self.crawl_worker.result_ready.connect(self.finish_crawl)
+        self.crawl_worker.finished.connect(self._crawl_finished)
         self.crawl_worker.start()
 
     def stop_crawl(self):
@@ -1465,23 +1475,37 @@ class EveSearchApp(QMainWindow):
             self.crawl_status.setText("正在安全停止并保存当前批次…")
             self.append_log("已请求停止任务", "warning")
 
+    def _crawl_finished(self):
+        # 收到 finished 后才允许下一轮复用 stop_event 或销毁窗口。
+        result = self.crawl_worker.result
+        self.crawl_worker.deleteLater()
+        self.crawl_worker = None
+        if self._close_after_crawl:
+            if not result.success:
+                QMessageBox.critical(self, "更新失败", result.message or "抓取任务未完成。")
+            self.close()
+            return
+        self.finish_crawl(result)
+
     def finish_crawl(self, result):
         self.update_button.setEnabled(True)
         self.stop_button.setEnabled(False)
-        if result.success:
-            self.load_data(show_error=True)
-            self.do_search()
+        if not result.success:
+            self.crawl_status.setText("更新失败，请查看运行日志")
+            QMessageBox.critical(self, "更新失败", result.message or "抓取任务未完成。")
+            return
+        if not self.do_search():
+            self.crawl_status.setText("更新已结束，检索结果未刷新")
+            self.append_log("检索结果未刷新，请检查数据或筛选条件后重新检索。", "warning")
+            return
         if result.stopped:
             self.crawl_status.setText("任务已停止，已完成批次已保存")
             self.statusBar().showMessage("抓取任务已停止")
-        elif result.success:
+        else:
             summary = f"新增 {result.added}，刷新 {result.updated}，失败 {result.failed}"
             self.crawl_status.setText(f"最近一次更新完成：{summary}")
             self.append_log(f"更新完成：{summary}", "success")
             QMessageBox.information(self, "更新完成", summary)
-        else:
-            self.crawl_status.setText("更新失败，请查看运行日志")
-            QMessageBox.critical(self, "更新失败", result.message or "抓取任务未完成。")
 
     def append_log(self, message, level=""):
         message = str(message).strip()
@@ -1558,9 +1582,13 @@ class EveSearchApp(QMainWindow):
             webbrowser.open(GITHUB_PAGE)
 
     def closeEvent(self, event):
-        self.stop_event.set()
-        if self.crawl_worker and self.crawl_worker.isRunning():
-            self.crawl_worker.wait(3500)
+        if self.crawl_worker is not None:
+            event.ignore()
+            if not self._close_after_crawl:
+                self._close_after_crawl = True
+                self.stop_crawl()
+                self.crawl_status.setText("正在停止更新，保存完成后自动退出…")
+            return
         event.accept()
 
 

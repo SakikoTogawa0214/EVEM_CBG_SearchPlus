@@ -224,6 +224,15 @@ class FilterLogicTests(unittest.TestCase):
         self.assertTrue(match("*级*核心", "乌鸦级热磁风暴核心"))
         self.assertFalse(match("元帅级*", "前缀元帅级碎星核心"))
         self.assertTrue(match("*碎星*", "元帅级碎星智能核心"))
+        self.assertTrue(match("巴戈龙级***[KOFR]*", "巴戈龙级征服核心-[KOFR]示例"))
+        self.assertFalse(match("*[KOFR]*", "FOO"))
+        self.assertFalse(match("元帅级?核心*", "元帅级星核心"))
+
+    def test_unused_text_filters_do_not_serialize_entire_accounts(self):
+        with patch("search_logic.json.dumps") as dumps:
+            results, _ = filter_records({"A": {"价格": 1}}, NumericFilters(), {})
+        self.assertIn("A", results)
+        dumps.assert_not_called()
 
     def test_implant_rules_require_distinct_entries(self):
         implants = [{"名称": "聚焦晶体 标准型", "等级": 20}]
@@ -234,6 +243,12 @@ class FilterLogicTests(unittest.TestCase):
         self.assertFalse(gui_search.EveSearchApp._implants_match_rules(implants, rules))
         implants.append({"名称": "聚焦晶体 标准型", "等级": 18})
         self.assertTrue(gui_search.EveSearchApp._implants_match_rules(implants, rules))
+
+    def test_overlapping_implant_rules_can_reassign_a_previous_match(self):
+        implants = [{"名称": name} for name in ("甲乙", "甲", "乙")]
+        rules = [{"name": name} for name in ("甲", "乙", "乙")]
+        self.assertTrue(gui_search.implants_match_rules(implants, rules))
+        self.assertFalse(gui_search.implants_match_rules(implants, [{"name": "甲"}] * 3))
 
     def test_version_parser_rejects_non_version_tags(self):
         parse = gui_search.EveSearchApp._parse_version

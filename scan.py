@@ -5,6 +5,7 @@ import sys
 import tempfile
 import requests
 import re
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass
 
 # --- 配置区 ---
@@ -64,6 +65,17 @@ def reload_list_page(page, ready, stopped, emit, timeout_error):
         if attempt < LIST_PAGE_ATTEMPTS:
             emit(f"尚未收到有效商品列表，正在重试 {attempt + 1}/{LIST_PAGE_ATTEMPTS}")
     raise RuntimeError(f"商品列表加载失败：已尝试 {LIST_PAGE_ATTEMPTS} 次，仍未收到有效列表响应；请检查浏览器登录状态、验证码及网络")
+
+
+def wait_for_list_events(page, milliseconds, stopped):
+    """等待列表响应时让 Playwright 分发事件，同时响应停止请求。"""
+    deadline = time.monotonic() + milliseconds / 1000
+    while not stopped():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        page.wait_for_timeout(min(100, remaining * 1000))
+    return True
 
 
 @dataclass
@@ -407,6 +419,11 @@ def run_scan(max_scrolls_param=0, db_file=None, logger=print, stop_event=None):
         time.sleep(seconds)
         return False
 
+    def release_page_resource(action, *args):
+        # 用户可能已手动关闭页面。
+        with suppress(Exception):
+            action(*args)
+
     try:
         max_scrolls = int(max_scrolls_param)
         if max_scrolls < 0:
@@ -428,14 +445,12 @@ def run_scan(max_scrolls_param=0, db_file=None, logger=print, stop_event=None):
     pending_sns = []
     processed = added = updated = failed = 0
     reached_end = False
-    list_page = detail_page = None
-    listener_attached = False
-
     try:
         # Playwright 体积较大，只在真正更新数据时加载，避免拖慢 GUI 首屏。
         from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
 
-        with sync_playwright() as playwright:
+        # 在 Playwright 停止事件循环之前撤销监听并关闭本轮创建的详情页。
+        with sync_playwright() as playwright, ExitStack() as cleanup:
             browser = playwright.chromium.connect_over_cdp("http://localhost:9222")
             if not browser.contexts:
                 raise RuntimeError("Chrome 中没有可用的浏览器上下文")
@@ -445,6 +460,7 @@ def run_scan(max_scrolls_param=0, db_file=None, logger=print, stop_event=None):
                 return ScanResult(False, message="请先在调试浏览器中打开藏宝阁商品列表")
 
             detail_page = context.new_page()
+            cleanup.callback(release_page_resource, detail_page.close)
 
             def load_detail_json(sn):
                 last_error = None
@@ -502,13 +518,13 @@ def run_scan(max_scrolls_param=0, db_file=None, logger=print, stop_event=None):
                     return
 
             list_page.on("response", on_list)
-            listener_attached = True
+            cleanup.callback(release_page_resource, list_page.remove_listener, "response", on_list)
             emit("已连接，正在读取商品列表")
             if not reload_list_page(
                 list_page, lambda: list_ready, stopped, emit, PlaywrightTimeoutError
             ):
                 return ScanResult(True, stopped=True, message="任务已停止")
-            if interruptible_wait(2):
+            if wait_for_list_events(list_page, 2000, stopped):
                 return ScanResult(True, stopped=True, message="任务已停止")
 
             scroll_count = 0
@@ -522,7 +538,7 @@ def run_scan(max_scrolls_param=0, db_file=None, logger=print, stop_event=None):
                 scroll_count += 1
                 start_seen_count = len(session_seen_sns)
                 list_page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
-                if interruptible_wait(3):
+                if wait_for_list_events(list_page, 3000, stopped):
                     break
 
                 end_seen_count = len(session_seen_sns)
@@ -612,19 +628,6 @@ def run_scan(max_scrolls_param=0, db_file=None, logger=print, stop_event=None):
             False, stopped=stopped(), discovered=len(session_seen_sns), processed=processed,
             added=added, updated=updated, failed=failed, reached_end=reached_end, message=message,
         )
-    finally:
-        if list_page and listener_attached:
-            try:
-                list_page.remove_listener("response", on_list)
-            except Exception:
-                pass
-        if detail_page:
-            try:
-                detail_page.close()
-            except Exception:
-                pass
-        # 不关闭 context/browser：它们属于用户已经登录的 Chrome。
-
     was_stopped = stopped()
     message = "任务已停止" if was_stopped else "抓取完成"
     emit(f"{message}：新增 {added}，更新 {updated}，失败 {failed}")

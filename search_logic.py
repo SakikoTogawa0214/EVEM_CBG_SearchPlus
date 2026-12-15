@@ -1,6 +1,7 @@
 import json
 import re
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 
 
 @dataclass(frozen=True)
@@ -34,8 +35,8 @@ def match_wildcard(pattern, text):
         return False
     if "*" not in pattern:
         return pattern in text
-    regex = re.escape(pattern).replace(r"\*", ".*")
-    return re.fullmatch(regex, text, flags=re.IGNORECASE) is not None
+    # fnmatch 会合并连续的 *，避免多个 .* 产生大量回溯。其余符号按字面匹配。
+    return fnmatchcase(text, pattern.replace("[", "[[]").replace("?", "[?]"))
 
 
 def matches_any_wildcard(patterns, text):
@@ -134,6 +135,8 @@ def implants_match_rules(implants, rules):
     """每条规则必须分配到不同的植入体。"""
     if not rules:
         return True
+    if len(rules) > len(implants):
+        return False
     candidates_by_rule = []
     for rule in rules:
         matches = [
@@ -145,24 +148,29 @@ def implants_match_rules(implants, rules):
         candidates_by_rule.append(matches)
 
     candidates_by_rule.sort(key=len)
+    assigned = {}
 
-    def assign(rule_index, used):
-        if rule_index == len(candidates_by_rule):
-            return True
+    # 用增广路径调整已有分配，不穷举相似条件下的所有排列。
+    def assign(rule_index, seen):
         for implant_index in candidates_by_rule[rule_index]:
-            if implant_index not in used and assign(
-                rule_index + 1, used | {implant_index}
-            ):
+            if implant_index in seen:
+                continue
+            seen.add(implant_index)
+            previous = assigned.get(implant_index)
+            if previous is None or assign(previous, seen):
+                assigned[implant_index] = rule_index
                 return True
         return False
 
-    return assign(0, set())
+    return all(assign(index, set()) for index in range(len(candidates_by_rule)))
 
 
 def filter_records(all_data, numeric, rules):
     results = {}
     invalid = 0
     active = 0
+    skill_terms = [term.lower() for term in rules.get("skill", [])]
+    global_terms = [term.lower() for term in rules.get("global", [])]
 
     for sn, account in all_data.items():
         if not isinstance(account, dict) or account.get("在售状态") == "已下架":
@@ -189,13 +197,15 @@ def filter_records(all_data, numeric, rules):
         ):
             continue
 
-        skill_text = json.dumps(assets.get("技能", {}), ensure_ascii=False).lower()
-        if not all(keyword.lower() in skill_text for keyword in rules.get("skill", [])):
-            continue
+        if skill_terms:
+            skill_text = json.dumps(assets.get("技能", {}), ensure_ascii=False).lower()
+            if not all(term in skill_text for term in skill_terms):
+                continue
 
-        account_text = json.dumps(account, ensure_ascii=False).lower()
-        if not all(keyword.lower() in account_text for keyword in rules.get("global", [])):
-            continue
+        if global_terms:
+            account_text = json.dumps(account, ensure_ascii=False).lower()
+            if not all(term in account_text for term in global_terms):
+                continue
 
         core_rules = rules.get("nanocore", [])
         if core_rules:

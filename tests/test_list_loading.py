@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import scan
 
@@ -54,6 +54,52 @@ class ListLoadingTests(unittest.TestCase):
         stopped = Mock(side_effect=[False, True])
         self.assertFalse(scan.reload_list_page(page, lambda: False, stopped, Mock(), TimeoutError))
         page.wait_for_timeout.assert_not_called()
+
+    def test_scroll_response_processed_before_batch_and_cleanup_before_disconnect(self):
+        calls = []
+        session = MagicMock()
+        browser = session.__enter__.return_value.chromium.connect_over_cdp.return_value
+        context = MagicMock()
+        browser.contexts = [context]
+        listing = Mock(url="https://example.test/cgi/mweb/pl")
+        context.pages = [listing]
+        detail = context.new_page.return_value
+        response = detail.expect_response.return_value.__enter__.return_value.value
+        response.json.return_value = {"status": 1, "equip": {"equip_name": "测试"}}
+        detail.close.side_effect = lambda: calls.append("close")
+        listing.remove_listener.side_effect = lambda *_: calls.append("remove")
+        session.__exit__.side_effect = lambda *_: calls.append("disconnect")
+
+        def dispatch(sn):
+            reply = Mock(status=200, url="https://example.test/search.py")
+            reply.json.return_value = {"result": [{"game_ordersn": sn}]}
+            listing.on.call_args.args[1](reply)
+
+        clock = [0]
+        listing.reload.side_effect = lambda **_: dispatch("initial")
+
+        def process_events(_ms):
+            clock[0] += 0.1
+            if listing.evaluate.called:
+                dispatch("after-scroll")
+
+        listing.wait_for_timeout.side_effect = process_events
+        with (
+            patch("playwright.sync_api.sync_playwright", return_value=session),
+            patch.object(scan.time, "monotonic", side_effect=lambda: clock[0]),
+            patch.object(scan.time, "sleep"),
+            patch.object(scan, "load_database", return_value={}),
+            patch.object(scan, "save_database_atomic") as save,
+            patch.object(scan, "fetch_static_assets", return_value={"精简资产数据": {}}),
+        ):
+            result = scan.run_scan(1, logger=Mock())
+
+        self.assertTrue(result.success, result.message)
+        self.assertEqual(result.processed, 2)
+        self.assertEqual(set(save.call_args.args[0]), {"initial", "after-scroll"})
+        self.assertEqual(calls, ["remove", "close", "disconnect"])
+        listing.close.assert_not_called()
+        browser.close.assert_not_called()
 
 
 if __name__ == "__main__":
