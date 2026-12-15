@@ -3,6 +3,8 @@ import re
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 
+from scan import superseded_listing_ids
+
 
 @dataclass(frozen=True)
 class NumericFilters:
@@ -171,9 +173,11 @@ def filter_records(all_data, numeric, rules):
     active = 0
     skill_terms = [term.lower() for term in rules.get("skill", [])]
     global_terms = [term.lower() for term in rules.get("global", [])]
+    # 旧库可能在局部更新后仍有多个在售编号，筛选前排除旧单，避免命中历史价格或资产。
+    superseded = superseded_listing_ids(all_data)
 
     for sn, account in all_data.items():
-        if not isinstance(account, dict) or account.get("在售状态") == "已下架":
+        if sn in superseded or not isinstance(account, dict) or account.get("在售状态") == "已下架":
             continue
         active += 1
         assets = account.get("精简资产数据", {})

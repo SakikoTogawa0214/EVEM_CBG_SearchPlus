@@ -134,6 +134,33 @@ def load_database(db_file=DB_FILE):
     return data
 
 
+def superseded_listing_ids(records):
+    """同服同名角色重新上架会更换商品编号。只比较仍标为在售的记录。"""
+    groups = {}
+    for sn, record in records.items():
+        if not isinstance(record, dict) or record.get("在售状态") == "已下架":
+            continue
+        server = str(record.get("服务器") or "").strip()
+        name = str(record.get("真实昵称") or "").strip()
+        if server and name:
+            groups.setdefault((server, name), []).append(sn)
+
+    superseded = set()
+    for sns in groups.values():
+        if len(sns) < 2:
+            continue
+        # 排除已知更早上架的商品，避免旧单的详情晚返回反而覆盖新单。
+        listed = {sn: str(records[sn].get("上架时间") or "") for sn in sns}
+        newest = max(listed.values())
+        # 旧库没有上架时间，按抓取时间与最新商品比较。同秒时后追加的优先。
+        candidates = [sn for sn in sns if not listed[sn] or listed[sn] == newest]
+        latest = max(reversed(candidates), key=lambda sn: str(records[sn].get("抓取时间") or listed[sn]))
+        if not newest and not records[latest].get("抓取时间"):
+            continue
+        superseded.update(sn for sn in sns if sn != latest)
+    return superseded
+
+
 def save_database_atomic(data, db_file=DB_FILE):
     """先写临时文件再原子替换，避免中断时留下半份 JSON。"""
     target = os.path.abspath(db_file)
@@ -442,9 +469,17 @@ def run_scan(max_scrolls_param=0, db_file=None, logger=print, stop_event=None):
     emit("模式：无限扫描至列表底部" if max_scrolls == 0 else f"模式：最多滚动 {max_scrolls} 次")
 
     session_seen_sns = set()
+    withdrawn_sns = set()
     pending_sns = []
     processed = added = updated = failed = 0
     reached_end = False
+
+    def save_batch():
+        # 新单和旧单的状态一起落盘，限次扫描或中途停止也不会留下两条在售记录。
+        for old_sn in superseded_listing_ids(character_db):
+            character_db[old_sn]["在售状态"] = "已下架"
+        save_database_atomic(character_db, db_file)
+
     try:
         # Playwright 体积较大，只在真正更新数据时加载，避免拖慢 GUI 首屏。
         from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
@@ -563,18 +598,27 @@ def run_scan(max_scrolls_param=0, db_file=None, logger=print, stop_event=None):
                             raise RuntimeError("详情接口返回异常")
 
                         equip = api_json["equip"]
+                        # 列表可能滞后于详情，已取回的商品不能在整轮结束时重新激活。
+                        if equip.get("status_desc") == "卖家取回":
+                            withdrawn_sns.add(sn)
+                            if sn in character_db and character_db[sn].get("在售状态") != "已下架":
+                                character_db[sn]["在售状态"] = "已下架"
+                                batch_changed = True
+                            continue
                         old_record = character_db.get(sn, {})
                         record = dict(old_record)
                         record.update({
-                            "真实昵称": equip.get("equip_name"),
+                            "真实昵称": equip.get("equip_name") or old_record.get("真实昵称"),
                             "价格": float(equip.get("price", 0)) / 100,
                             "AUR": "0",
                             "PLEX": "0",
-                            "服务器": equip.get("server_name"),
+                            "服务器": equip.get("server_name") or old_record.get("服务器"),
                             "藏宝阁链接": f"https://evem.cbg.163.com/cgi/mweb/equip/1/{sn}",
                             "抓取时间": time.strftime("%Y-%m-%d %H:%M:%S"),
                             "在售状态": "在售",
                         })
+                        if equip.get("selling_time"):
+                            record["上架时间"] = equip["selling_time"]
                         for attr in equip.get("other_info", {}).get("basic_attrs", []):
                             if isinstance(attr, (list, tuple)) and len(attr) >= 2:
                                 if attr[0] == "AUR":
@@ -604,22 +648,23 @@ def run_scan(max_scrolls_param=0, db_file=None, logger=print, stop_event=None):
                         break
 
                 if batch_changed:
-                    save_database_atomic(character_db, db_file)
+                    save_batch()
 
                 if idle_count >= MAX_IDLE_SCROLLS:
                     reached_end = True
                     emit("已到达列表底部")
                     break
 
-            if reached_end and session_seen_sns:
+            active_sns = session_seen_sns - withdrawn_sns
+            if reached_end and active_sns:
                 state_changed = False
                 for sn, record in character_db.items():
-                    desired = "在售" if sn in session_seen_sns else "已下架"
+                    desired = "在售" if sn in active_sns else "已下架"
                     if record.get("在售状态") != desired:
                         record["在售状态"] = desired
                         state_changed = True
                 if state_changed:
-                    save_database_atomic(character_db, db_file)
+                    save_batch()
 
     except Exception as exc:
         message = f"抓取任务失败：{exc}"
@@ -628,6 +673,7 @@ def run_scan(max_scrolls_param=0, db_file=None, logger=print, stop_event=None):
             False, stopped=stopped(), discovered=len(session_seen_sns), processed=processed,
             added=added, updated=updated, failed=failed, reached_end=reached_end, message=message,
         )
+
     was_stopped = stopped()
     message = "任务已停止" if was_stopped else "抓取完成"
     emit(f"{message}：新增 {added}，更新 {updated}，失败 {failed}")
