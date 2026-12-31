@@ -11,8 +11,8 @@ import webbrowser
 from collections import Counter
 
 import requests
-from PySide6.QtCore import Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QColor, QFont
+from PySide6.QtCore import QByteArray, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QTextCursor, QTextDocument
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -332,6 +332,13 @@ QDockWidget::title {
     padding: 8px 12px;
     text-align: left;
 }
+QTextEdit#releaseNotes {
+    background: #FFFFFF;
+    border: 1px solid #D7DEE4;
+    border-radius: 8px;
+    padding: 10px;
+    selection-background-color: #08766E;
+}
 QTextEdit#logView, QPlainTextEdit#logView {
     background: #172229;
     color: #D9E4E8;
@@ -412,6 +419,56 @@ class NumericItem(QTableWidgetItem):
         if left is not None and right is not None:
             return left < right
         return super().__lt__(other)
+
+
+class ReleaseNotesView(QTextEdit):
+    def loadResource(self, resource_type, url):
+        # 发布说明只展示文本和排版，不加载 Markdown 引用的图片或本地文件。
+        return QByteArray()
+
+
+class UpdateDialog(QDialog):
+    def __init__(self, parent, latest, notes):
+        super().__init__(parent)
+        self.setWindowTitle("发现新版本")
+        self.resize(580, 440)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(22, 22, 22, 22)
+        layout.setSpacing(14)
+
+        header = QHBoxLayout()
+        title = QLabel(f"{latest} 更新内容")
+        title.setTextFormat(Qt.TextFormat.PlainText)
+        title.setObjectName("panelTitle")
+        header.addWidget(title, 1)
+        current = QLabel(f"当前版本 v{CURRENT_VERSION}")
+        current.setProperty("muted", True)
+        header.addWidget(current)
+        layout.addLayout(header)
+
+        view = ReleaseNotesView()
+        view.setObjectName("releaseNotes")
+        view.setReadOnly(True)
+        view.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse | Qt.TextInteractionFlag.TextSelectableByKeyboard
+        )
+        if notes:
+            features = QTextDocument.MarkdownFeature
+            view.document().setMarkdown(notes, features.MarkdownDialectGitHub | features.MarkdownNoHTML)
+            view.moveCursor(QTextCursor.MoveOperation.Start)
+        else:
+            view.setPlainText("暂时无法获取更新内容。请前往 GitHub 发布页查看完整说明。")
+        layout.addWidget(view, 1)
+
+        actions = QHBoxLayout()
+        actions.addStretch()
+        later = button("稍后再说", "outline")
+        later.clicked.connect(self.reject)
+        actions.addWidget(later)
+        download = button("前往 GitHub 下载", "primary")
+        download.clicked.connect(self.accept)
+        actions.addWidget(download)
+        layout.addLayout(actions)
 
 
 class KeywordDialog(QDialog):
@@ -972,7 +1029,7 @@ class CrawlWorker(QThread):
 
 
 class EveSearchApp(QMainWindow):
-    update_found = Signal(str)
+    update_found = Signal(str, str)
 
     # 兼容既有调用，同时让筛选逻辑保持可独立测试。
     _safe_int = staticmethod(safe_int)
@@ -1548,14 +1605,30 @@ class EveSearchApp(QMainWindow):
 
     def check_for_updates(self):
         def worker():
-            latest = self.fetch_remote_version()
+            latest, notes = self.fetch_latest_release()
             if latest and version_gt(latest, CURRENT_VERSION):
-                self.update_found.emit(latest)
+                self.update_found.emit(latest, notes or self.fetch_changelog(latest))
 
         threading.Thread(target=worker, daemon=True).start()
 
     @staticmethod
-    def fetch_remote_version():
+    def fetch_latest_release():
+        try:
+            response = requests.get(
+                f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest",
+                headers={"User-Agent": "EVECBG-SearchPlus"},
+                timeout=8,
+            )
+            if response.status_code == 200:
+                release = response.json()
+                if isinstance(release, dict):
+                    tag, body = release.get("tag_name"), release.get("body")
+                    if isinstance(tag, str) and len(tag) <= 64 and parse_version(tag):
+                        return tag.strip(), body.strip() if isinstance(body, str) else ""
+        except (requests.RequestException, OSError, ValueError):
+            pass
+
+        # GitHub API 限流或不可用时，沿用原有的 Git 标签检查。
         try:
             result = subprocess.run(
                 ["git", "ls-remote", "--tags", f"https://github.com/{GITHUB_REPO}.git"],
@@ -1571,35 +1644,32 @@ class EveSearchApp(QMainWindow):
                     if "\trefs/tags/" not in line:
                         continue
                     tag = line.split("\trefs/tags/", 1)[1]
-                    if tag.endswith("^{}"):
+                    if len(tag) > 64 or tag.endswith("^{}"):
                         continue
                     parsed = parse_version(tag)
                     if parsed and (best_version is None or parsed > best_version):
                         best_tag, best_version = tag, parsed
-            if best_tag:
-                return best_tag
+            return best_tag, ""
         except (OSError, subprocess.SubprocessError):
-            pass
+            return None, ""
+
+    @staticmethod
+    def fetch_changelog(tag):
+        version = tag.lstrip("vV")
         try:
             response = requests.get(
-                f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest",
-                headers={"User-Agent": "EVECBG-SearchPlus"},
+                f"https://raw.githubusercontent.com/{GITHUB_REPO}/{tag}/CHANGELOGV{version}.md",
                 timeout=8,
             )
             if response.status_code == 200:
-                return response.json().get("tag_name")
-        except (requests.RequestException, ValueError):
+                return response.content.decode("utf-8-sig").strip()
+        except (requests.RequestException, OSError, ValueError):
             pass
-        return None
+        return ""
 
-    def prompt_update(self, latest):
-        answer = QMessageBox.question(
-            self,
-            "发现新版本",
-            f"当前版本：v{CURRENT_VERSION}\n最新版本：{latest}\n\n是否前往 GitHub？",
-        )
-        if answer == QMessageBox.StandardButton.Yes:
-            webbrowser.open(GITHUB_PAGE)
+    def prompt_update(self, latest, notes):
+        if UpdateDialog(self, latest, notes).exec() == QDialog.DialogCode.Accepted:
+            webbrowser.open(f"{GITHUB_PAGE}/releases/tag/{latest}")
 
     def closeEvent(self, event):
         if self.crawl_worker is not None:
