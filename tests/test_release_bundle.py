@@ -12,6 +12,17 @@ import unittest
     "requires a Windows release bundle (EVECBG_RELEASE_DIR)",
 )
 class ReleaseBundleTests(unittest.TestCase):
+    def test_bundle_includes_original_license_and_chinese_translation(self):
+        root = Path(__file__).resolve().parents[1]
+        bundle = Path(os.environ["EVECBG_RELEASE_DIR"]).resolve()
+        for source, output in [("LICENSE", "LICENSE.txt"), ("LICENSE.zh-CN.txt", "LICENSE.zh-CN.txt")]:
+            with self.subTest(output=output):
+                text = (bundle / output).read_text(encoding="utf-8-sig")
+                self.assertEqual(text, (root / source).read_text(encoding="utf-8-sig"))
+                self.assertIn("LicenseRef-MITNC-1.1", text)
+                if output == "LICENSE.zh-CN.txt":
+                    self.assertIn("免责声明", text)
+
     def test_qt_core_loads_with_bundled_dependencies(self):
         bundle = Path(os.environ["EVECBG_RELEASE_DIR"]).resolve()
         # A fresh process prevents the development environment's already loaded

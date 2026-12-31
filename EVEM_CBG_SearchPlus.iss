@@ -1,5 +1,5 @@
 #define MyAppName "EVE藏宝阁检索工具"
-#define MyAppVersion "3.0.4"
+#define MyAppVersion "3.0.5"
 #define MyAppPublisher "SakikoTogawa0214"
 #define MyAppExeName "EVEM_CBG_SearchPlus.exe"
 #ifndef MyAppSourceDir
@@ -26,13 +26,18 @@ SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
 RestartApplications=no
-LicenseFile=LICENSE
+ShowLanguageDialog=no
+UsePreviousLanguage=no
+LicenseFile={#MyAppSourceDir}\LICENSE.zh-CN.txt
 UninstallDisplayIcon={app}\{#MyAppExeName}
 VersionInfoVersion={#MyAppVersion}.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName} 安装程序
 VersionInfoProductName={#MyAppName}
 VersionInfoProductVersion={#MyAppVersion}
+
+[Languages]
+Name: "chinesesimp"; MessagesFile: "installer\ChineseSimplified.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加快捷方式："; Flags: unchecked

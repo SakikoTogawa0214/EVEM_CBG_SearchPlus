@@ -2,9 +2,15 @@
 
 这是一个为 EVE Echoes（星战前夜·无烬星河）玩家设计的藏宝阁角色检索工具。它通过爬取藏宝阁网站上的角色数据，并提供一个图形用户界面（GUI），让用户可以根据多种条件在本地快速检索和筛选角色，从而找到心仪的账号。
 
-**[下载 Windows 安装包 V3.0.4](https://github.com/SakikoTogawa0214/EVEM_CBG_SearchPlus/releases/download/v3.0.4/EVE_CBG_SearchPlus_v3.0.4_Setup.exe)** · [更新说明](CHANGELOGV3.0.4.md) · [历史版本](https://github.com/SakikoTogawa0214/EVEM_CBG_SearchPlus/releases)
+**[下载 Windows 安装包 V3.0.5](https://github.com/SakikoTogawa0214/EVEM_CBG_SearchPlus/releases/download/v3.0.5/EVE_CBG_SearchPlus_v3.0.5_Setup.exe)** · [更新说明](CHANGELOGV3.0.5.md) · [历史版本](https://github.com/SakikoTogawa0214/EVEM_CBG_SearchPlus/releases)
 
-V3.0.4 修复了 Windows 安装版能读取商品列表、却连续提示资产不可用的问题。升级后请重新点击“更新数据”，补齐此前漏掉的商品和资产。
+V3.0.5 的安装和卸载向导使用简体中文，安装时会显示 MITNC-1.1 协议的完整中文译文。升级前请先退出旧版客户端。
+
+## 使用许可
+
+从桌面版 V3.0.5 起，本项目采用 [MIT + No Capture 许可协议（MITNC-1.1）](LICENSE)。可阅读[简体中文译文](LICENSE.zh-CN.txt)，如有歧义，以英文原文为准。该协议允许非被排除方在遵守条款的前提下商用，属于源代码可用许可，未获 OSI 开源认证。此前按 MIT 许可发布的版本继续适用各自的原许可。
+
+安装向导使用简体中文并展示中文协议。安装后可在程序目录中查阅 `LICENSE.txt` 和 `LICENSE.zh-CN.txt`。第三方组件仍适用各自的许可。
 
 ## 主要功能
 
@@ -93,6 +99,8 @@ python -m venv .venv
 
 在项目 `.venv` 中安装 `requirements.txt` 和 `requirements-build.txt`，然后运行
 `./build_release.ps1`（仅生成程序目录时使用 `-SkipInstaller`）。生成安装包还需安装 Inno Setup 6。
+
+简体中文语言文件随仓库提供，无需另行安装语言包。该文件来自 [Inno Setup 6.7.3](https://github.com/jrsoftware/issrc/blob/is-6_7_3/Files/Languages/Unofficial/ChineseSimplified.isl)，仅整理了行尾空格并补充来源说明，保留[上游许可](installer/InnoSetup-LICENSE.txt)。
 
 每次构建输出到独立的 `dist/releases/<时间戳>/`，安装程序位于其中的 `installer/` 子目录。脚本会先检查发布目录的
 Qt DLL 是否可加载，再运行 EXE 的 `--smoke-test`，在打包环境中创建 TLS 上下文并加载 Requests

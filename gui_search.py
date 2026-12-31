@@ -71,7 +71,7 @@ else:
     BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 DB_FILE = os.path.join(BASE_DIR, "eve_full_data.json")
-CURRENT_VERSION = "3.0.4"
+CURRENT_VERSION = "3.0.5"
 APP_TITLE = f"EVE藏宝阁检索工具 V{CURRENT_VERSION} by SakikoTogawa0214"
 GITHUB_REPO = "SakikoTogawa0214/EVEM_CBG_SearchPlus"
 GITHUB_PAGE = f"https://github.com/{GITHUB_REPO}"

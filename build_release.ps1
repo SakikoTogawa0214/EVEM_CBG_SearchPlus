@@ -47,6 +47,10 @@ try {
         throw "PyInstaller failed to produce: $AppExe"
     }
 
+    # Keep the same license files in the portable directory and the installer.
+    Copy-Item -LiteralPath (Join-Path $ProjectRoot "LICENSE") -Destination (Join-Path $AppDir "LICENSE.txt")
+    Copy-Item -LiteralPath (Join-Path $ProjectRoot "LICENSE.zh-CN.txt") -Destination $AppDir
+
     Write-Host "[2/3] Checking bundled Qt DLLs, TLS initialization and application startup..."
     $env:EVECBG_RELEASE_DIR = $AppDir
     & $Python -m unittest tests.test_release_bundle -v
