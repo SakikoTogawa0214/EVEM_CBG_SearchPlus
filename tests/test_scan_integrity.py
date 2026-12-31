@@ -3,6 +3,8 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
+from playwright.sync_api import Error as PlaywrightError
+
 import scan
 from tests.test_core_logic import FakeResponse
 
@@ -33,11 +35,14 @@ class ScanIntegrityTests(unittest.TestCase):
         self.enterContext(patch("playwright.sync_api.sync_playwright", return_value=session))
         self.enterContext(patch.object(scan, "wait_for_list_events", return_value=False))
         self.enterContext(patch.object(scan.time, "sleep"))
-        self.assets = self.enterContext(patch.object(scan.requests, "get", return_value=FakeResponse([
+        self.standalone = self.enterContext(patch.object(scan.requests, "get"))
+        self.assets = context.request.get
+        self.assets.return_value.status = 200
+        self.assets.return_value.json.return_value = FakeResponse([
             {"tab_name": "货币", "contents": [
                 {"type": "kv-list", "contents": [{"label": "保险点", "value": "100"}]}
             ]},
-        ])))
+        ]).json()
 
     @staticmethod
     def detail_payload(sn):
@@ -51,7 +56,8 @@ class ScanIntegrityTests(unittest.TestCase):
         self.listeners["response"](response)
 
     def scan(self, limit=0):
-        result = scan.run_scan(limit, db_file=self.path, logger=Mock())
+        self.messages = []
+        result = scan.run_scan(limit, db_file=self.path, logger=self.messages.append)
         return result, scan.load_database(self.path)
 
     def test_detail_with_wrong_order_is_retried_without_writing_crossed_data(self):
@@ -63,13 +69,64 @@ class ScanIntegrityTests(unittest.TestCase):
         self.assets.assert_not_called()
 
     def test_empty_assets_retain_previous_inventory_and_report_it(self):
-        self.assets.return_value = FakeResponse([])
+        self.assets.return_value.json.return_value = FakeResponse([]).json()
         result, data = self.scan(limit=1)
         self.assertTrue(result.success)
         self.assertEqual(result.retained_assets, 1)
         self.assertEqual(data["A"]["价格"], 300)
         self.assertEqual((data["A"]["AUR"], data["A"]["PLEX"]), ("20", "10"))
         self.assertEqual(data["A"]["精简资产数据"], self.previous["A"]["精简资产数据"])
+        self.assertIn("没有可用数据", "".join(self.messages))
+
+    def test_assets_share_session_and_release_body(self):
+        result, data = self.scan(limit=1)
+        self.assertTrue(result.success)
+        self.assertEqual(data["A"]["精简资产数据"]["货币"]["保险点"], "100")
+        self.assets.assert_called_once_with(
+            "https://cbg-other-desc.res.netease.com/evem/static/equipdesc/A.json",
+            timeout=10000, max_redirects=0, ignore_https_errors=False,
+        )
+        self.assets.return_value.dispose.assert_called_once_with()
+        self.standalone.assert_not_called()
+
+    def test_asset_http_error_preserves_previous_assets_and_skips_new_listing(self):
+        self.page.reload.side_effect = lambda **_: self.send_list("A", "D")
+        self.detail.json.side_effect = [self.detail_payload("A"), self.detail_payload("D")]
+        self.assets.return_value.status = 403
+        result, data = self.scan()
+        self.assertEqual((result.updated, result.retained_assets, result.failed), (1, 1, 1))
+        self.assertEqual(data["A"]["精简资产数据"], self.previous["A"]["精简资产数据"])
+        self.assertNotIn("D", data)
+        self.assertEqual(data["B"], self.previous["B"])
+        self.assertEqual("".join(self.messages).count("HTTP 403"), 2)
+        self.assets.return_value.json.assert_not_called()
+        self.assertEqual(self.assets.return_value.dispose.call_count, 2)
+        self.standalone.assert_not_called()
+
+    def test_session_network_errors_are_classified_without_request_details(self):
+        for reason, expected in [
+            ("self signed certificate in certificate chain", "SSLError"),
+            ("getaddrinfo ENOTFOUND", "ConnectionError（ENOTFOUND）"),
+            ("ERR_PROXY_CONNECTION_FAILED", "ProxyError"),
+            ("Request timed out after 10000ms", "TimeoutError"),
+            ("unrecognized", "Error"),
+        ]:
+            with self.subTest(reason=reason):
+                self.assets.side_effect = PlaywrightError(f"{reason} private-details\nProxy: private-details")
+                result, data = self.scan(limit=1)
+                self.assertEqual(result.retained_assets, 1)
+                self.assertEqual(data["A"]["精简资产数据"], self.previous["A"]["精简资产数据"])
+                self.assertIn(expected, "".join(self.messages))
+                self.assertNotIn("private-details", "".join(self.messages) + result.message)
+        self.standalone.assert_not_called()
+
+    def test_bad_asset_json_is_reported_without_response_body(self):
+        self.assets.return_value.json.side_effect = ValueError("private response")
+        result, _ = self.scan(limit=1)
+        self.assertEqual(result.retained_assets, 1)
+        self.assertIn("有效的 JSON", "".join(self.messages))
+        self.assertNotIn("private response", "".join(self.messages))
+        self.assets.return_value.dispose.assert_called_once_with()
 
     def test_missing_price_cannot_overwrite_saved_price_with_zero(self):
         self.detail.json.return_value = {"status": 1, "equip": {"game_ordersn": "A"}}

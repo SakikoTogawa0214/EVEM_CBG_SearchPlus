@@ -2,9 +2,9 @@
 
 这是一个为 EVE Echoes（星战前夜·无烬星河）玩家设计的藏宝阁角色检索工具。它通过爬取藏宝阁网站上的角色数据，并提供一个图形用户界面（GUI），让用户可以根据多种条件在本地快速检索和筛选角色，从而找到心仪的账号。
 
-**[下载 Windows 安装包 V3.0.3](https://github.com/SakikoTogawa0214/EVEM_CBG_SearchPlus/releases/download/v3.0.3/EVE_CBG_SearchPlus_v3.0.3_Setup.exe)** · [更新说明](CHANGELOGV3.0.3.md) · [历史版本](https://github.com/SakikoTogawa0214/EVEM_CBG_SearchPlus/releases)
+**[下载 Windows 安装包 V3.0.4](https://github.com/SakikoTogawa0214/EVEM_CBG_SearchPlus/releases/download/v3.0.4/EVE_CBG_SearchPlus_v3.0.4_Setup.exe)** · [更新说明](CHANGELOGV3.0.4.md) · [历史版本](https://github.com/SakikoTogawa0214/EVEM_CBG_SearchPlus/releases)
 
-本版补全了仓库和舰船装配中的纳米核心，修复了更新后立即检索时的卡顿，以及同一角色重新上架时新旧条目同时显示的问题。
+V3.0.4 修复了 Windows 安装版能读取商品列表、却连续提示资产不可用的问题。升级后请重新点击“更新数据”，补齐此前漏掉的商品和资产。
 
 ## 主要功能
 
@@ -58,7 +58,7 @@
    - 登录成功后，回到工具界面，点击 **[更新数据]** 按钮。
    - 输入滚动次数。选择 `0` 扫描至底部，成功后核对下架状态。输入正整数可限制扫描范围，未扫到的商品不会因本次缺失而被批量下架。
    - 点击顶部的 **[运行日志]** 可以查看抓取进度。
-   - 如果提示“部分更新”或“更新未完成”，已保存的批次仍然有效。请检查登录状态和网络，再次更新以补齐未成功刷新的数据。
+   - 如果提示“部分更新”或“更新未完成”，已保存的批次仍然有效。资产请求会复用当前浏览器会话。运行日志会区分 HTTP 状态码、连接、代理、证书、超时和数据格式等问题。排查后再次更新即可补齐未成功刷新的数据。
 
 4. **进行检索**
    - 在左侧“筛选条件”中设置你的筛选条件。
@@ -94,8 +94,8 @@ python -m venv .venv
 `./build_release.ps1`（仅生成程序目录时使用 `-SkipInstaller`）。生成安装包还需安装 Inno Setup 6。
 
 每次构建输出到独立的 `dist/releases/<时间戳>/`，安装程序位于其中的 `installer/` 子目录。脚本会先检查发布目录的
-Qt DLL 是否可加载，再运行 EXE 的 `--smoke-test`，实际创建主窗口并进入 Qt 事件循环，
-随后自动退出。此模式不检查网络更新。验证失败时不会生成安装包。
+Qt DLL 是否可加载，再运行 EXE 的 `--smoke-test`，在打包环境中创建 TLS 上下文并加载 Requests
+使用的 CA 文件，然后创建主窗口，进入 Qt 事件循环后自动退出。此模式无需联网。验证失败时不会生成安装包。
 
 构建时限定 DLL 搜索路径，避免误打包 Poppler 等工具的同名 `icuuc.dll`。
 旧包若在导入 `QtCore` 时报“找不到指定的程序”，应使用重新构建的完整安装包。

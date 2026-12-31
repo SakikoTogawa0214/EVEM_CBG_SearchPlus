@@ -2,6 +2,7 @@ import html
 import json
 import math
 import os
+import ssl
 import subprocess
 import sys
 import threading
@@ -70,7 +71,7 @@ else:
     BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 DB_FILE = os.path.join(BASE_DIR, "eve_full_data.json")
-CURRENT_VERSION = "3.0.3"
+CURRENT_VERSION = "3.0.4"
 APP_TITLE = f"EVE藏宝阁检索工具 V{CURRENT_VERSION} by SakikoTogawa0214"
 GITHUB_REPO = "SakikoTogawa0214/EVEM_CBG_SearchPlus"
 GITHUB_PAGE = f"https://github.com/{GITHUB_REPO}"
@@ -1614,6 +1615,11 @@ class EveSearchApp(QMainWindow):
 def main():
     smoke_test = "--smoke-test" in sys.argv
     if smoke_test:
+        # 在打包后的 Python 中验证 TLS 初始化和 Requests 的 CA 文件，无需联网。
+        try:
+            ssl.create_default_context(cafile=requests.certs.where())
+        except OSError:
+            return 2
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
     app = QApplication(sys.argv)
     app.setApplicationName(APP_TITLE)

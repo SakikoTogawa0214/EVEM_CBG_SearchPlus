@@ -32,7 +32,7 @@ ctypes.WinDLL(str(root / 'PySide6' / 'Qt6Core.dll'))
         )
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
 
-    def test_frozen_application_starts_and_exits(self):
+    def test_frozen_application_initializes_tls_and_starts(self):
         bundle = Path(os.environ["EVECBG_RELEASE_DIR"]).resolve()
         env = os.environ.copy()
         # The executable must run without Python or developer tools on PATH.
@@ -41,6 +41,7 @@ ctypes.WinDLL(str(root / 'PySide6' / 'Qt6Core.dll'))
             [str(bundle / "EVEM_CBG_SearchPlus.exe"), "--smoke-test"],
             cwd=bundle, env=env, capture_output=True, timeout=30,
         )
+        self.assertNotEqual(result.returncode, 2, "打包程序无法加载 HTTPS 证书，请检查 ssl 和 certifi 数据文件")
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
 
 

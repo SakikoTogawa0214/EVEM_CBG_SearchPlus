@@ -1,5 +1,5 @@
 #define MyAppName "EVE藏宝阁检索工具"
-#define MyAppVersion "3.0.3"
+#define MyAppVersion "3.0.4"
 #define MyAppPublisher "SakikoTogawa0214"
 #define MyAppExeName "EVEM_CBG_SearchPlus.exe"
 #ifndef MyAppSourceDir

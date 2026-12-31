@@ -47,7 +47,7 @@ try {
         throw "PyInstaller failed to produce: $AppExe"
     }
 
-    Write-Host "[2/3] Checking bundled Qt DLLs and application startup..."
+    Write-Host "[2/3] Checking bundled Qt DLLs, TLS initialization and application startup..."
     $env:EVECBG_RELEASE_DIR = $AppDir
     & $Python -m unittest tests.test_release_bundle -v
     if ($LASTEXITCODE -ne 0) {

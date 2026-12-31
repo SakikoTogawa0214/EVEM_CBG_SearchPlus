@@ -257,17 +257,72 @@ def parse_nanocore(contents, target_dict):
                     target_dict["库存"][lbl] = target_dict["库存"].get(lbl, 0) + extract_count(item)
 
 
-def fetch_static_assets(game_ordersn):
+def asset_request_error(exc):
+    """只输出固定分类和已知错误码，Playwright 的原始异常可能含完整请求头。"""
+    if isinstance(exc, requests.RequestException):
+        return type(exc).__name__
+    if isinstance(exc, FileNotFoundError):
+        return "FileNotFoundError（请检查 HTTPS 证书文件）"
+    if isinstance(exc, OSError):
+        return error_summary(exc)
+
+    # Playwright 会把 Node 的网络错误包装为 Error，不能直接打印异常正文。
+    message = str(exc).partition("\n")[0].upper()
+    if "TIMEOUT" in message or "TIMED OUT" in message or "ETIMEDOUT" in message:
+        return "TimeoutError（请求超时）"
+    if "PROXY" in message or "TUNNEL_CONNECTION_FAILED" in message:
+        return "ProxyError（代理连接失败）"
+    if any(marker in message for marker in (
+        "CERTIFICATE", "CERT_", "SELF_SIGNED", "ERR_SSL", "ERR_TLS", "UNABLE_TO_GET_ISSUER_CERT",
+    )):
+        return "SSLError（TLS 或证书校验失败）"
+    if "SOCKET HANG UP" in message:
+        return "ConnectionError（连接中断）"
+    for code in ("ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "ECONNRESET", "ENETUNREACH", "EHOSTUNREACH"):
+        if code in message:
+            return f"ConnectionError（{code}）"
+    return error_summary(exc)
+
+
+def read_asset_payload(url, request_context):
+    response = None
+    try:
+        if request_context is not None:
+            response = request_context.get(url, timeout=10000, max_redirects=0, ignore_https_errors=False)
+            status = response.status
+        else:
+            # 供脱离浏览器的独立调用使用，扫描时不切换会话或重复请求。
+            response = requests.get(url, timeout=10, allow_redirects=False)
+            status = response.status_code
+        if not isinstance(status, int):
+            raise ScanError("资产接口缺少 HTTP 状态码")
+        if status != 200:
+            raise ScanError(f"资产接口返回 HTTP {status}")
+        try:
+            return response.json()
+        except ValueError:
+            raise ScanError("资产响应不是有效的 JSON") from None
+    except (ScanError, InterruptedError):
+        raise
+    except Exception as exc:
+        raise ScanError(f"资产请求失败（{asset_request_error(exc)}）") from None
+    finally:
+        if response is not None and request_context is not None:
+            with suppress(Exception):
+                response.dispose()
+
+
+def fetch_static_assets(game_ordersn, request_context=None):
+    url = f"https://cbg-other-desc.res.netease.com/evem/static/equipdesc/{game_ordersn}.json"
+    raw_data = read_asset_payload(url, request_context)
+    raw_desc = raw_data.get("equip_desc") if isinstance(raw_data, dict) else None
+    if not isinstance(raw_desc, str) or not raw_desc.strip():
+        raise ScanError("资产响应缺少有效的 equip_desc")
 
     try:
-        url = f"https://cbg-other-desc.res.netease.com/evem/static/equipdesc/{game_ordersn}.json"
-        res = requests.get(url, timeout=5)
-        if res.status_code != 200: return None
-
-        raw_data = res.json()
-        raw_desc = raw_data.get("equip_desc", "{}")
         display_content = json.loads(raw_desc).get("display_content", [])
-
+        if not isinstance(display_content, list):
+            raise ScanError("资产页签 display_content 格式异常")
 
         clean_data = {
             "人物": {"基础信息": {}, "认知神经科学": {}, "植入体": []},
@@ -461,8 +516,10 @@ def fetch_static_assets(game_ordersn):
             return None
         return {"精简资产数据": clean_data}
 
-    except (requests.RequestException, ValueError, TypeError, KeyError, IndexError, AttributeError):
-        return None
+    except json.JSONDecodeError:
+        raise ScanError("资产字段 equip_desc 不是有效的 JSON") from None
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError) as exc:
+        raise ScanError(f"资产数据格式异常（{type(exc).__name__}）") from None
 
 
 def run_scan(max_scrolls_param=0, db_file=None, logger=print, stop_event=None):
@@ -692,14 +749,17 @@ def run_scan(max_scrolls_param=0, db_file=None, logger=print, stop_event=None):
                                 elif attr[0] == "PLEX":
                                     record["PLEX"] = attr[1]
 
-                        full_assets = fetch_static_assets(sn)
-                        if full_assets:
-                            record.update(full_assets)
-                        elif not old_record.get("精简资产数据"):
-                            raise ScanError("资产数据暂时不可用，已保留到下次重试")
-                        else:
+                        try:
+                            full_assets = fetch_static_assets(sn, context.request)
+                            if not full_assets:
+                                raise ScanError("资产响应中没有可用数据")
+                        except ScanError as exc:
+                            if not old_record.get("精简资产数据"):
+                                raise ScanError(f"{exc}，留待下次重试") from None
                             batch_retained += 1
-                            emit("资产接口暂时不可用，已保留该账号上次的资产数据")
+                            emit(f"{sn} · {exc}，已保留该账号上次的资产数据")
+                        else:
+                            record.update(full_assets)
 
                         is_new = sn not in character_db
                         character_db[sn] = record

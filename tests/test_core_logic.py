@@ -420,6 +420,25 @@ class GuiSelectionTests(unittest.TestCase):
 
 
 class ParserTests(unittest.TestCase):
+    def test_standalone_asset_errors_expose_only_exception_class(self):
+        for error in (scan.requests.exceptions.SSLError, scan.requests.exceptions.ProxyError,
+                      scan.requests.ConnectionError, scan.requests.Timeout):
+            with self.subTest(error=error), patch.object(
+                scan.requests, "get", side_effect=error("private URL and headers")
+            ):
+                with self.assertRaisesRegex(scan.ScanError, error.__name__) as raised:
+                    scan.fetch_static_assets("fixture")
+                self.assertNotIn("private", str(raised.exception))
+
+    def test_invalid_asset_description_reports_only_the_failing_field(self):
+        for body in ({}, {"equip_desc": "private data"}, {"equip_desc": '{"display_content": null}'}):
+            with self.subTest(body=body), patch.object(scan.requests, "get") as get:
+                get.return_value.status_code = 200
+                get.return_value.json.return_value = body
+                with self.assertRaisesRegex(scan.ScanError, "equip_desc|display_content") as raised:
+                    scan.fetch_static_assets("fixture")
+                self.assertNotIn("private", str(raised.exception))
+
     def parse_tabs(self, tabs):
         with patch.object(scan.requests, "get", return_value=FakeResponse(tabs)):
             return scan.fetch_static_assets("fixture")["精简资产数据"]

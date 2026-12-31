@@ -1,6 +1,8 @@
 # -*- mode: python ; coding: utf-8 -*-
 
 import os
+from pathlib import Path
+import ssl
 import sys
 
 
@@ -17,11 +19,15 @@ if sys.platform == 'win32':
     ])
 
 
+# Some Python distributions load a certificate distrust list next to ssl.py
+# whenever they create an SSLContext. PyInstaller only collects the module.
+ssl_policy = Path(ssl.__file__).with_name('codex-rejected-cas.pem')
+
 a = Analysis(
     ['gui_search.py'],
     pathex=[],
     binaries=[],
-    datas=[],
+    datas=[(str(ssl_policy), '.')] if ssl_policy.is_file() else [],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
